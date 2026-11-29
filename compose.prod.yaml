@@ -35,12 +35,15 @@ services:
       OAUTH2_PROXY_COOKIE_EXPIRE: 168h
       # 한 줄에 이메일 하나. 이 파일에 있는 계정만 들어온다.
       OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE: /etc/oauth2-proxy/allowed-emails.txt
-      # 데모용 아이디/비밀번호. 로그인 화면에 Google 버튼과 함께 폼이 뜬다. 사용자 이름이 곧 소유자다.
-      # 한 줄에 하나: htpasswd -nbB demo@pjstarter.demo '<비밀번호>' >> htpasswd
+      # 데모 계정. 사용자 이름이 곧 여정 소유자다. 로그인 화면(templates/sign_in.html)의 버튼 하나가
+      # 공개용 비밀번호로 바로 로그인하므로 파일도 같은 값이어야 한다:
+      # htpasswd -nbB demo@pjstarter.demo pjstarter-demo > htpasswd
       OAUTH2_PROXY_HTPASSWD_FILE: /etc/oauth2-proxy/htpasswd
+      OAUTH2_PROXY_CUSTOM_TEMPLATES_DIR: /etc/oauth2-proxy/templates
     volumes:
       - ./allowed-emails.txt:/etc/oauth2-proxy/allowed-emails.txt:ro
       - ./htpasswd:/etc/oauth2-proxy/htpasswd:ro
+      - ./infrastructure/docker/oauth2-proxy:/etc/oauth2-proxy/templates:ro
   # 인증서 발급·갱신 전용. 평소에는 뜨지 않고 scripts/cert.sh가 run으로만 쓴다.
   certbot:
     image: certbot/certbot:v5.10.0

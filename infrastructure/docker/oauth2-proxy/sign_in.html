@@ -1,0 +1,68 @@
+{{define "sign_in.html"}}
+<!doctype html>
+<!-- oauth2-proxy 로그인 화면. 데모 계정 하나로 바로 들어온다. 비밀번호는 공개용이며 VM htpasswd와 같아야 한다. -->
+<html lang="ko">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>프로젝트 스타터팩</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #ffffff; --text: #111111; --muted: #5a5a5a; --line: #cfcfcf;
+        --primary: #111111; --on-primary: #ffffff;
+        --danger-bg: #fdecec; --danger-text: #a12626;
+        /* 로그인 전에는 앱의 글꼴 파일에 접근할 수 없어 시스템 글꼴로 대신한다. */
+        font-family: "IBM Plex Sans KR", system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+        font-size: 87.5%;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0b0d10; --text: #f2f3f5; --muted: #a3abb6; --line: #2e3540;
+          --primary: #5ba3f0; --on-primary: #0b0d10;
+          --danger-bg: #3a1a1a; --danger-text: #f5a3a3;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; min-height: 100vh; display: grid; place-items: center;
+        background: var(--bg); color: var(--text); line-height: 1.6;
+      }
+      main { width: min(32rem, 100% - 3rem); padding: 3rem 0; }
+      h1 { margin: 0 0 0.75rem; font-size: 1.85rem; font-weight: 700; letter-spacing: -0.01em; }
+      .lead { margin: 0 0 2rem; font-size: 1.15rem; }
+      button {
+        width: 100%; min-height: 3rem; border: 0; border-radius: 4px;
+        background: var(--primary); color: var(--on-primary);
+        font: inherit; font-size: 1.1rem; font-weight: 700; cursor: pointer;
+      }
+      button:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+      .note {
+        margin: 1.5rem 0 0; padding-top: 1rem; border-top: 1px solid var(--line);
+        color: var(--muted);
+      }
+      .error {
+        margin: 0 0 1rem; padding: 0.75rem 1rem; border-radius: 4px;
+        background: var(--danger-bg); color: var(--danger-text);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>프로젝트 스타터팩</h1>
+      <p class="lead">멀티 에이전트 프로젝트에 필요한 결정을 카드로 비교해 고르면, 결정 이유가 담긴 설계 문서와 빌드 파일을 만들어 줍니다.</p>
+      {{ if eq .StatusCode 400 401 }}
+      <p class="error" role="alert">데모 계정으로 들어가지 못했어요. 잠시 뒤 다시 눌러 주세요.</p>
+      {{ end }}
+      <form method="POST" action="{{.ProxyPrefix}}/sign_in">
+        <input type="hidden" name="rd" value="{{.Redirect}}">
+        <input type="hidden" name="username" value="demo@pjstarter.demo">
+        <input type="hidden" name="password" value="pjstarter-demo">
+        <button type="submit">데모로 둘러보기</button>
+      </form>
+      <p class="note">모든 방문자가 같은 데모 계정을 써요. 만든 여정은 링크를 아는 다른 방문자도 열 수 있으니 개인 정보나 회사 기밀은 넣지 마세요.</p>
+    </main>
+  </body>
+</html>
+{{end}}
