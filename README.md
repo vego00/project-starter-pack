@@ -88,7 +88,7 @@ main에 머지되면 CI가 이미지를 `ghcr.io/vego00/project-starter-pack/{ba
 - 첫 배포에는 되돌아갈 직전 배포가 없다. 실패하면 VM에서 `docker compose -f compose.yaml -f compose.prod.yaml up -d --build`로 다시 빌드한다.
 - HTTPS: 주소는 `https://pjstarter.duckdns.org`(DuckDNS, VM이 5분마다 IP 갱신)다. VM의 `.env`에 `HTTPS_PUBLISH=0.0.0.0:443`을 두고 `scripts/cert.sh`로 Let's Encrypt 인증서를 받는다. cron으로 하루 두 번 실행하면 만료 30일 전부터 갱신한다. 인증서가 없으면 Nginx는 HTTP로만 뜬다.
 - 로그인: HTTPS 모드에서는 oauth2-proxy가 Google 로그인과 초대 명단(`allowed-emails.txt`, 한 줄에 이메일 하나, 저장 즉시 반영)을 확인한다. 백엔드는 Nginx가 넘기는 `X-User-Email`로 여정 소유자를 확인하고, 다른 사람의 여정은 404로 막는다. VM `.env`에 `COMPOSE_PROFILES=auth`와 `OAUTH2_PROXY_*` 값을 둔다. 로그아웃은 `/oauth2/sign_out`.
-- 데모 로그인: 로그인 화면에서 Google 대신 아이디/비밀번호로도 들어올 수 있다. 계정은 VM의 `htpasswd`(`compose.yaml` 옆, 저장소에 넣지 않음)에 `htpasswd -nbB demo@pjstarter.demo '<비밀번호>' >> htpasswd`로 추가한다. 사용자 이름이 여정 소유자가 되며, 이 파일이 없으면 oauth2-proxy가 시작하지 않는다.
+- 데모 로그인: 로그인 화면(`infrastructure/docker/oauth2-proxy/sign_in.html`)은 "데모로 둘러보기" 버튼 하나로 공용 데모 계정에 바로 들어간다. Google 버튼은 숨겼다. VM의 `htpasswd`(`compose.yaml` 옆, 저장소에 넣지 않음)는 템플릿의 공개용 값과 같아야 한다: `htpasswd -nbB demo@pjstarter.demo pjstarter-demo > htpasswd`. 이 파일이 없으면 oauth2-proxy가 시작하지 않는다.
 - VM 접속: `gcloud compute ssh instance-20261129-073112 --zone=asia-northeast3-c --project=project-starter-pack --tunnel-through-iap` 후 `sudo -iu p141`.
 
 ## 산출물
