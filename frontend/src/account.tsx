@@ -17,8 +17,15 @@ export function useAccount(): string | null {
     fetch(USERINFO, { headers: { Accept: "application/json" } })
       .then((response) => (response.ok ? response.json() : null))
       .then((body: unknown) => {
-        const info = z.object({ email: z.string().min(1) }).safeParse(body);
-        if (live && info.success) setEmail(info.data.email);
+        // Demo password sign-ins have no email; their user name is the owner, as in Nginx.
+        const info = z
+          .object({ email: z.string(), user: z.string() })
+          .partial()
+          .safeParse(body);
+        const account = info.success
+          ? info.data.email || info.data.user
+          : undefined;
+        if (live && account) setEmail(account);
       })
       .catch(() => {});
     return () => {

@@ -23,7 +23,7 @@ test("an expired sign-in sends the user to Google sign-in and back", async () =>
   await expect(getJourney("abc")).rejects.toMatchObject({
     code: "login_required",
   });
-  expect(assign).toHaveBeenCalledWith("/oauth2/start?rd=%2F%3Fjourney%3Dabc");
+  expect(assign).toHaveBeenCalledWith("/oauth2/sign_in?rd=%2F%3Fjourney%3Dabc");
 });
 
 test("other errors keep their server message", async () => {

@@ -16,3 +16,4 @@ anti-slop/
 
 data/.deploy/
 allowed-emails.txt
+htpasswd
