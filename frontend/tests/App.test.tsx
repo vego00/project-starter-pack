@@ -364,6 +364,24 @@ describe("account", () => {
     ).toHaveAttribute("href", "/oauth2/sign_out?rd=%2F");
   });
 
+  it("shows the user name of a demo password sign-in, which has no email", async () => {
+    const app = stubFetch(() => Response.json(journey()));
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+      url === "/oauth2/userinfo"
+        ? Response.json({ user: "demo@pjstarter.demo", email: "" })
+        : app(url, init),
+    );
+    render(<App />);
+
+    const banner = screen.getByRole("banner");
+    expect(
+      await within(banner).findByText("demo@pjstarter.demo"),
+    ).toBeVisible();
+    expect(
+      within(banner).getByRole("link", { name: "로그아웃" }),
+    ).toBeVisible();
+  });
+
   it("shows no account where nothing signs people in", async () => {
     stubFetch(() => Response.json(journey()));
     render(<App />);
