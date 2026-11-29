@@ -16,7 +16,7 @@ concurrency:
 env:
   PROJECT: project-starter-pack
   ZONE: asia-northeast3-c
-  VM: instance-20261123-032325
+  VM: instance-20261129-073112
   WORKLOAD_IDENTITY_PROVIDER: projects/220742908799/locations/global/workloadIdentityPools/github/providers/project-starter-pack
   SERVICE_ACCOUNT: starter-deployer@project-starter-pack.iam.gserviceaccount.com
 jobs:
