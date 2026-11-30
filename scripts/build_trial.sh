@@ -21,10 +21,7 @@ BUILDER_HOME="${BUILDER_HOME:-$HOME/builder-home}"
 BUILDS_DIR="${BUILDS_DIR:-$HOME/builds}"
 DOWNLOADS="${DOWNLOADS:-/mnt/c/Users/${WIN_USER:-141}/Downloads}"
 STATE="$BUILDER_HOME/.gemini/antigravity-cli"
-FIRST_MESSAGE="AGENTS.md와 BUILD.md를 읽고, BUILD.md의 진행 방법 순서대로 이 서비스를 만들어 주세요. \
-.claude/skills의 skill을 쓸 수 없으면 그 파일을 읽고 같은 순서를 직접 따르세요. \
-구현하면서 docs/build-notes.md를 채워 주세요. \
-제게 물은 것과 제 답은 docs/build-notes.md의 '사용자에게 물은 것과 답' 제목 아래에 그때그때 적어 주세요."
+FIRST_MESSAGE="$(cat "$(dirname "$0")/build_first_message.txt")"  # shared with build_distro.sh
 
 clean() {
   # Everything agy remembers between sessions; the sign-in token and settings stay.

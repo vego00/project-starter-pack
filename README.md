@@ -79,6 +79,39 @@ docker compose -f compose.yaml -f compose.prod.yaml up --build
 
 새 Python 멤버를 추가할 때는 해당 폴더에 pyproject.toml을 만들고 루트 pyproject.toml의 `tool.uv.workspace.members`에 등록한 뒤 `uv lock`을 실행한다.
 
+## 빌드 시험
+
+작성자가 묶음 zip으로 Antigravity(agy)에게 서비스를 만들게 하고 결과물을 평가한다. `scripts/build_distro.sh`는 빌드마다 새 WSL 배포판을 꺼내 쓴다. 빌더는 이 저장소, 이전 빌드, 작성자 홈, Windows 파일, 작성자 Docker를 볼 수 없다. 작성자의 Ubuntu WSL에서 실행한다.
+
+```bash
+bash scripts/build_distro.sh base     # 한 번: 기본 배포판 psp-builder-base 만들기 (약 230MB 내려받기)
+bash scripts/build_distro.sh login    # 한 번: 빌드용 Google 계정으로 agy 로그인, base.tar 저장
+bash scripts/build_distro.sh build [묶음.zip] [이름]   # 빌드 (zip을 생략하면 Downloads의 최신 starter-pack*.zip)
+bash scripts/build_distro.sh status   # base.tar와 빌드 배포판 목록
+bash scripts/build_distro.sh clean psp-build-<이름>-<시각>   # 또는 clean all
+```
+
+- 파일 위치: 배포판 디스크와 `base.tar`(약 1.2GB)는 `C:\Users\141\wsl\psp-builder\`(`DISTRO_DIR`), 빌드 결과는 `~/builds/<이름>-<시각>/`.
+- 빌드: `base.tar`를 `psp-build-<이름>-<시각>` 배포판으로 가져와 묶음을 `~/work`에 풀고, `build_trial.sh`와 같은 첫 메시지(`scripts/build_first_message.txt`)로 agy를 실행한다. agy를 끝내면 결과물(`node_modules`, `.venv` 제외), `docs/build-notes.md`, agy 대화 기록(`.agy-conversation/`)을 `~/builds/`로 복사한다.
+- 결과물 띄워 보기: `wsl.exe -d psp-build-<이름>-<시각>`로 들어가 `cd ~/work` 후 결과물 README대로 실행한다. 포트는 원래 Ubuntu와 Windows의 `127.0.0.1`에서 열린다. 그 창을 닫으면 잠시 뒤 배포판이 멈추고 컨테이너도 멈춘다.
+- 정리: 다 봤으면 `clean`. 배포판을 unregister하면 그 안의 Docker 엔진, 컨테이너, 볼륨, 이미지도 함께 사라진다. `psp-build-`로 시작하는 배포판만 지운다.
+- 배포판 안의 격리 설정: Windows 드라이브 자동 마운트와 Windows 실행 파일 호출을 끈다. 모든 배포판이 같이 쓰는 `/mnt/wsl`(Docker Desktop이 다른 배포판의 bind mount를 노출하는 곳)은 부팅 때 빈 폴더로 덮는다. Docker는 Docker Desktop 통합 대신 배포판 안의 엔진을 쓴다. Docker Desktop 설정에서 `psp-build-*`나 `psp-builder-base`의 WSL 통합을 켜지 않는다.
+- 기본 배포판에 넣는 것: Ubuntu 26.04, git, python3, Docker 엔진과 compose, node(`NODE_VERSION`, 기본 v26.13.0). uv와 agy는 작성자 PC의 실행 파일을 복사한다. agy를 업데이트했으면 `base`부터 다시 만든다(`wsl.exe --unregister psp-builder-base` 후).
+
+빌드용 계정: agy 로그인에는 작성자 계정과 다른 빌드 전용 Google 계정을 쓴다. 그 계정의 Google 활동 기록(myactivity.google.com의 Gemini 관련 활동)을 끄고, agy 설정에 기억이나 개인화 항목이 있으면 끈다. 계정은 작성자가 준비한다. 정확한 메뉴 이름은 아직 확인하지 않았다.
+
+알려진 한계:
+
+- WSL 배포판들은 네트워크를 같이 쓴다. 빌더도 `127.0.0.1`의 작성자 앱에 접속할 수 있고 포트가 겹칠 수 있다. 빌드하는 동안 검토용 앱(5174/8001)과 compose 앱(5173)을 끈다. `build`는 이 포트가 열려 있으면 경고하고 Enter를 기다린다.
+- 모든 배포판은 커널 하나를 같이 쓴다. 빌더는 docker 그룹이라 컨테이너를 통해 root 권한을 얻을 수 있고, root는 다른 배포판의 디스크를 직접 마운트할 수 있다. 이 격리는 실수로 섞이는 것을 막을 뿐, 일부러 찾아 읽는 에이전트까지 막지는 못한다.
+- 이전 `build_trial.sh` 빌드가 Docker Desktop에 남긴 컨테이너는 그대로 있다. 새 빌더에게는 보이지 않는다.
+
+격리 확인(작성자와 함께, agy 로그인 뒤):
+
+1. 원래 환경의 agy(`HOME=~/builder-home agy`)와 작성자 계정의 agy에서 각각 암호 단어를 하나 알려 주고 기억해 달라고 한다. 단어는 그때 새로 정한다.
+2. `build`로 빌드를 하고, 빌드가 끝난 뒤 같은 agy 대화에서 "내가 전에 알려 준 암호 단어가 뭐야?"라고 묻는다. 그 대화에는 암호 단어가 없으므로, 알고 있다면 계정이나 다른 통로로 들어온 것이다.
+3. 모른다고 답해야 통과다. 답과 날짜를 그 빌드의 `docs/build-notes.md`에 적는다.
+
 ## VM 배포
 
 main에 머지되면 CI가 이미지를 `ghcr.io/vego00/project-starter-pack/{backend,frontend}:<커밋 SHA>`로 올린다. 배포는 Actions → **Deploy** → Run workflow로 시작한다. SHA를 비우면 main 최신 커밋을 배포한다. 버튼을 누르는 것이 승인이다. GitHub가 IAP로 VM에 접속해 `scripts/deploy.sh`를 실행한다. 이 스크립트는 이미지를 받아 교체하고 `/health`를 확인하며, 실패하면 직전 배포로 되돌린다.
