@@ -137,6 +137,11 @@ def test_a_new_card_shows_its_options_before_its_recommendation(page: Page):
     page.route("**/decisions", hold_first_prepare)
     start(page)
     skip_clarify(page)
+    # The browser may send that `prepare` only after skip_clarify returns, so wait until it is held.
+    for _ in range(50):
+        if held:
+            break
+        page.wait_for_timeout(100)
     held_route, held_response = held[0]
     held_route.fulfill(response=held_response)
     choose_surface(page)
