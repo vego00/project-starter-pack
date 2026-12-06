@@ -808,6 +808,21 @@ export function StartChat({
           </aside>
         )}
       </div>
+      {!shown && (
+        <section className="start-video" aria-label="사용 흐름 영상">
+          <h2>사용 흐름 미리보기</h2>
+          <p className="muted">
+            아이디어 입력부터 빌드 묶음 다운로드까지 25초로 보여 줘요.
+          </p>
+          <video
+            src="/demo/walkthrough.mp4"
+            controls
+            muted
+            playsInline
+            preload="metadata"
+          />
+        </section>
+      )}
       {!shown && preview && (
         <section className="start-preview" aria-label="끝나면 받는 것">
           <h2>끝나면 이런 구성도를 받아요</h2>

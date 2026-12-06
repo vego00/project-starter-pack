@@ -1376,6 +1376,25 @@ button.danger {
   padding: 32px 32px 48px;
   border-top: 1px solid var(--line);
 }
+.start-video {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 32px;
+  border-top: 1px solid var(--line);
+}
+.start-video h2 {
+  font-size: 1.25rem;
+  margin-bottom: 2px;
+}
+.start-video video {
+  display: block;
+  width: 100%;
+  max-width: 800px;
+  height: auto;
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
 .start-preview h2 {
   font-size: 1.25rem;
   margin-bottom: 2px;
@@ -2173,6 +2192,7 @@ button.danger {
     margin-bottom: 8px;
   }
   .start-form,
+  .start-video,
   .start-preview {
     max-width: none;
     padding: 24px 16px;
