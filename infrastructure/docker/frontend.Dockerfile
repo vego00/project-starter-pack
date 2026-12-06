@@ -10,6 +10,7 @@ RUN npm ci
 
 COPY frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
 COPY frontend/src src
+COPY frontend/public public
 
 EXPOSE 5173
 CMD ["node_modules/.bin/vite", "--host", "0.0.0.0"]

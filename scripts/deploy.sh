@@ -31,6 +31,10 @@ docker login ghcr.io -u "$registry_user" --password-stdin > /dev/null
 # 켜진 프로필(oauth2-proxy 등)의 이미지까지 받는다.
 compose "$tag" pull --quiet
 compose "$tag" up -d --no-build --pull never
+# oauth2-proxy는 이미지가 그대로면 재시작되지 않아, 바뀐 로그인 화면 템플릿을 읽지 못한다.
+if compose "$tag" ps --services --status running | grep -qx oauth2-proxy; then
+  compose "$tag" restart oauth2-proxy
+fi
 
 if healthy "$tag"; then
   echo "$tag" > .deploy/current
