@@ -10,6 +10,7 @@
 !frontend/tsconfig.json
 !frontend/vite.config.ts
 !frontend/src/**
+!frontend/public/**
 !infrastructure/docker/nginx*.conf
 !infrastructure/docker/40-use-https-when-cert-exists.sh
 **/__pycache__
