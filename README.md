@@ -5,6 +5,8 @@
 - **라이브 데모**: [pjstarter.duckdns.org](https://pjstarter.duckdns.org) (`데모로 둘러보기` 버튼으로 로그인 없이 체험 가능)
 - **프로젝트 상세 정리**: [배기헌 포트폴리오 (Notion)](https://baegiheon.notion.site/39b96199efb380d7aa4bc0557cc98a01)
 
+![결정 카드 화면. 왼쪽은 단계별로 채워지는 시스템 구성도, 오른쪽은 LLM 호출 경로를 고르는 카드와 선택지별 장단점](.github/assets/decision-card.png)
+
 ## 왜 만드는가
 
 막연한 아이디어를 실제로 개발하고 검증할 수 있는 프로젝트로 옮기는 과정을 돕습니다.
@@ -35,13 +37,12 @@
 | `compose.prod.yaml` | 운영 환경용 덮어쓰기 (Frontend Nginx 정적 서빙) |
 | `frontend/` | 사용자 웹 UI (React / Vite) |
 | `backend/` | FastAPI API, LangGraph 여정 오케스트레이션, PostgreSQL 상태 저장 |
-| `agents/` | 재사용 가능한 에이전트 구성 공간 |
 | `benchmarks/` | 평가 데이터셋 및 평가기 공간 |
 | `infrastructure/` | Docker · Nginx · oauth2-proxy 배포 구성 |
 | `reports/` | 자동 생성 평가 결과 |
 | `tests/` | 백엔드·여정 테스트 |
 
-`experiments/` 폴더는 실험 브랜치에서만 다루며, 검증된 결과만 제품 경로로 옮겨 `main`에 반영합니다.
+`agents/`, `infrastructure/kubernetes/`처럼 `.gitkeep`만 있는 폴더는 준비 구조이며, 기능 구현이나 도입 확정을 뜻하지 않습니다. `experiments/` 폴더는 실험 브랜치에서만 다루며, 검증된 결과만 제품 경로로 옮겨 `main`에 반영합니다.
 
 ## 로컬 실행
 
