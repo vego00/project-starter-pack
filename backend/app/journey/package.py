@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from app.journey.build_plan import Answered, BuildSpec
-from app.journey.design import ServiceDesign
+from app.journey.design import Requirement, ServiceDesign
 from app.journey.modules import ModulePlan
 from app.journey.n8n import WORKFLOW_PATH, workflow_json
 
@@ -415,6 +415,65 @@ def _skill(name: str, description: str, body: list[str]) -> str:
     )
 
 
+def _requirement_skill(name: str, req: Requirement, spec: BuildSpec) -> str:
+    design = spec.design
+    body = [
+        f"# {req.id} · {_inline(req.problem)}",
+        "",
+        *_notice(spec),
+        "이 요구는 가정이다. 구현 전에 사용자에게 확인한다."
+        if req.is_assumption
+        else f"사용자 요구 근거 · {_inline(req.evidence)}",
+        "",
+        DATA_RULE,
+        "",
+        f"- 입력: {_inline(req.input)}",
+        f"- 기대 결과: {_inline(req.expected_output)}",
+        f"- 성공 예시: {_inline(req.success_example)}",
+        "",
+    ]
+    for task in design.tasks:
+        if task.id in req.task_ids:
+            body.extend(
+                [
+                    f"## {task.id} · {_inline(task.title)}",
+                    f"- 입력: {_inline(task.inputs)}",
+                    f"- 산출물: {_inline(task.produces)}",
+                    f"- 완료 확인: {_inline(task.verify_by)}",
+                    "",
+                ]
+            )
+    for node in design.nodes:
+        if node.id in req.node_ids:
+            body.extend(_node_section(node))
+    for edge in design.workflow.edges:
+        if edge.source in req.node_ids or edge.target in req.node_ids:
+            condition = _inline(edge.condition) if edge.condition else ""
+            kind = "실패 경로" if edge.on_failure else "진행 경로"
+            body.append(
+                f"- {kind}: {edge.source} → {edge.target}"
+                + (f" ({condition})" if condition else "")
+            )
+    for limit in design.workflow.loop_limits:
+        if set(req.node_ids).intersection(limit.node_ids):
+            body.append(
+                f"- {', '.join(limit.node_ids)}: 최대 {limit.max_iterations}회, 넘으면 {limit.on_exceeded}"
+            )
+    for case in design.eval_cases:
+        if case.id in req.eval_case_ids:
+            body.extend(
+                [
+                    "",
+                    f"## {case.id} · 검증",
+                    f"- 입력: {_inline(case.given)}",
+                    f"- 기대 결과: {_inline(case.expect)}",
+                ]
+            )
+    return _skill(
+        name, f"{req.id} 요구를 구현하고 검증할 때 사용한다. {_inline(req.problem)[:180]}", body
+    )
+
+
 def _build_skill(design: ServiceDesign) -> str:
     body = ["# 구현 순서", "", "위에서부터 하나씩 구현하고, 끝날 때마다 사용자에게 알린다.", ""]
     for task in design.tasks:
@@ -427,6 +486,10 @@ def _build_skill(design: ServiceDesign) -> str:
             f"- 완료 확인: {_inline(task.verify_by)}",
             "",
         ]
+    for number, req in enumerate(design.requirements, 1):
+        body.append(
+            f"- {req.id} · {_inline(req.problem)}: `.claude/skills/requirement-{number}/SKILL.md`"
+        )
     return _skill(
         "build-service", "설계대로 서비스를 구현할 때 작업 순서와 완료 확인 방법을 따른다.", body
     )
@@ -507,6 +570,9 @@ def build_package(spec: BuildSpec) -> dict[str, str]:
         "docs/infrastructure.md": _infrastructure_doc(spec),
         "docs/lessons.md": (TEMPLATES / "lessons.md").read_text("utf-8"),
     }
+    for number, req in enumerate(design.requirements, 1):
+        name = f"requirement-{number}"
+        files[f".claude/skills/{name}/SKILL.md"] = _requirement_skill(name, req, spec)
     if spec.antislop:
         files.update(_antislop_files())
     if spec.implementation == "n8n":
