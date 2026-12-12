@@ -388,6 +388,7 @@ def test_the_package_has_files_for_both_kinds_of_agent(design):
         ".claude/settings.json",
         ".claude/skills/build-service/SKILL.md",
         ".claude/skills/verify-design/SKILL.md",
+        ".claude/skills/requirement-1/SKILL.md",
         "agents/search.md",
         "agents/answer.md",
         "docs/multi-agent-design.md",
@@ -395,6 +396,24 @@ def test_the_package_has_files_for_both_kinds_of_agent(design):
         "docs/lessons.md",
         "docs/gates.md",
     } == set(files)
+
+
+def test_requirement_skill_follows_design_references(design):
+    files = build_package(plan_build(design, REGISTRY, IDEA))
+    path = ".claude/skills/requirement-1/SKILL.md"
+    skill = files[path]
+    assert path in files[".claude/skills/build-service/SKILL.md"]
+    for text in [
+        "출처 있는 답",
+        "search 역할",
+        "결과가 나온다",
+        "알린다",
+        "search → answer",
+        "E-1",
+        "출처가 있다",
+    ]:
+        assert text in skill
+    assert "E-2" not in skill
 
 
 def test_agents_md_holds_the_rules_and_claude_md_imports_it(design):
