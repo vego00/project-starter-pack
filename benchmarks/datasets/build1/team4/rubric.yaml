@@ -1,0 +1,25 @@
+- requirement: 제조 원본 5종을 연결하고 중복·시간 역전·종료 누락의 보정 근거를 남긴다.
+  evidence: 4팀_근거.ipynb
+  location: 근거 1, 4, 5
+- requirement: 월간 계획·실적·손실을 집계하고 정지로 설명되는 손실과 기록 밖 손실을 대조한다.
+  evidence: 4팀_근거.ipynb
+  location: 근거 2, 6
+- requirement: 기타 정지의 알람·자재·재검사 근거를 판정하며 불확실한 건은 보류하고 민감도를 검증한다.
+  evidence: 4팀_근거.ipynb
+  location: 근거 8~18
+- requirement: n8n 실행과 PostgreSQL의 판정·결정·보고서·로그를 실행 번호로 연결하여 재조회한다.
+  evidence: 4팀_워크플로우.zip
+  location: workflow.json의 mes.runs, mes.decisions, mes.reports 및 로그 조회
+- requirement: 모델의 메모 추천과 보고 문장을 구조 검증하고 문장 속 수치를 확정 집계와 대조한다.
+  evidence: 4팀_워크플로우.zip
+  location: workflow.json의 추천 검사 및 문장 숫자 검증
+- requirement: MES에서 담당자의 선택 임시 저장·승인 대기·중복 제출 방지·승인 후 확정을 연결한다.
+  evidence: 4팀_워크플로우.zip
+  location: workflow.json의 승인 제출 잠금, 중복 제출 검사, Wait 재개
+- requirement: 정상·문제·애매 사례를 시험하고 노트북에서 판정표를 독립 검산한다.
+  evidence: 4팀_근거.ipynb
+  location: 근거 19, 독립 검산과 판정표 내보내기
+- requirement: 기획 PDF·발표 HTML·시연 MP4·워크플로 ZIP·근거 노트북을 제출하고 결과 수치를 교차 검수한다.
+  evidence: 4팀_근거.ipynb
+  location: 발표 HTML 대조 및 제출물 5종
+  also_required: [4팀_기획서.pdf, 4팀_발표.html, 4팀_시연.mp4, 4팀_워크플로우.zip]
