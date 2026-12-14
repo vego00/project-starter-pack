@@ -538,6 +538,22 @@ def build_nodes(registry: Registry, deps: JourneyDeps) -> dict[str, Node]:
                 evidence=state.evidence,
                 inputs=state.brief_inputs(card.card_id),
             )
+        if (
+            brief is not None
+            and brief.recommendation.status == "recommended"
+            and brief.recommendation.option_id
+        ):
+            refreshed_reason = _recommendation_reason(
+                state, card, brief.recommendation.option_id, brief.recommendation.decider
+            )
+            if refreshed_reason != brief.recommendation.reason:
+                brief = brief.model_copy(
+                    update={
+                        "recommendation": brief.recommendation.model_copy(
+                            update={"reason": refreshed_reason}
+                        )
+                    }
+                )
         # Without a brief the options go out now; advice and recommendation come on `prepare`.
         preparing = brief is None
         chosen = {
