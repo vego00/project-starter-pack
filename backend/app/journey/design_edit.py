@@ -190,6 +190,25 @@ def _edge_key(edge: Edge) -> tuple[str, str]:
     return edge.source, edge.target
 
 
+def _merge_fields(original: dict, edited: dict, fresh: dict) -> list[str]:
+    """Apply only the person's changes, including individual model settings."""
+    conflicts = []
+    for key in sorted(original.keys() | edited.keys()):
+        if original.get(key) == edited.get(key):
+            continue
+        if all(isinstance(source.get(key), dict) for source in (original, edited, fresh)):
+            nested = _merge_fields(original[key], edited[key], fresh[key])
+            conflicts.extend(f"{key}.{field}" for field in nested)
+            continue
+        if fresh.get(key) != original.get(key) and fresh.get(key) != edited.get(key):
+            conflicts.append(key)
+        if key in edited:
+            fresh[key] = edited[key]
+        else:
+            fresh.pop(key, None)
+    return conflicts
+
+
 def _with_node_edits(
     design: ServiceDesign,
     base: ServiceDesign,
@@ -198,27 +217,30 @@ def _with_node_edits(
 ) -> tuple[ServiceDesign, list[str]]:
     """One node at a time, so a node that no longer fits does not cost the others."""
     before = {node.id: node for node in base.nodes}
-    skipped = []
+    warnings = []
     for node in edited.nodes:
         if node.id not in before or node == before[node.id]:
             continue
-        ids = {item.id for item in design.nodes}
-        nodes = [
-            node.model_dump(mode="json") if item["id"] == node.id else item
-            for item in _dumped(design)
-        ]
-        candidate = (
-            _if_no_worse(
+        nodes = _dumped(design)
+        target = next((item for item in nodes if item["id"] == node.id), None)
+        candidate = None
+        if target is not None:
+            conflicts = _merge_fields(
+                before[node.id].model_dump(mode="json"), node.model_dump(mode="json"), target
+            )
+            candidate = _if_no_worse(
                 design, constraints, nodes, design.workflow.model_dump(mode="json"), {}, {}
             )
-            if node.id in ids
-            else None
-        )
         if candidate is None:
-            skipped.append(node.id)
+            warnings.append(f"직접 고친 노드 {node.id}는 새 설계와 맞지 않아 적용하지 못했어요.")
         else:
             design = candidate
-    return design, skipped
+            if conflicts:
+                warnings.append(
+                    f"노드 {node.id}의 {', '.join(conflicts)} 항목이 새 설계와 달라 "
+                    "직접 고친 값을 유지했어요."
+                )
+    return design, warnings
 
 
 def _with_structure_edits(
@@ -227,6 +249,7 @@ def _with_structure_edits(
     edited: ServiceDesign,
     renames: dict[str, str],
     constraints: DesignConstraints,
+    warnings: list[str],
 ) -> tuple[ServiceDesign, bool]:
     """Added and removed parts go together: a new node is useless without its connections."""
     base_ids = {node.id for node in base.nodes}
@@ -238,7 +261,14 @@ def _with_structure_edits(
     same_ends = base.workflow.entry == edited.workflow.entry and set(base.workflow.exits) == set(
         edited.workflow.exits
     )
-    if not added and not removed and base_edges == edited_edges and same_ends:
+    original = {item.id: set(item.node_ids) for item in base.requirements}
+    owners = {
+        item.id: item.node_ids
+        for item in edited.requirements
+        if set(item.node_ids) != original[item.id]
+    }
+    structure_changed = bool(added or removed or base_edges != edited_edges or not same_ends)
+    if not owners and not structure_changed:
         return design, True
 
     nodes = [item for item in _dumped(design) if item["id"] not in removed]
@@ -269,14 +299,26 @@ def _with_structure_edits(
         if (kept := [item for item in limit.node_ids if item not in removed])
         and limit.on_exceeded not in removed
     ]
-    owners = {item.id: item.node_ids for item in edited.requirements}
-    requirement_nodes = {
-        item.id: [
-            *(node_id for node_id in item.node_ids if node_id not in removed),
-            *(node_id for node_id in owners.get(item.id, []) if node_id in added),
-        ]
-        for item in design.requirements
-    }
+    requirement_nodes = {}
+    owner_warnings = {}
+    for item in design.requirements:
+        kept = [node_id for node_id in item.node_ids if node_id not in removed]
+        if item.id in owners:
+            old, new = original[item.id], owners[item.id]
+            missing = [node_id for node_id in new if node_id not in old and node_id not in known]
+            if missing:
+                owner_warnings[item.id] = (
+                    f"새 설계에 없는 담당 노드를 제외했어요. {', '.join(missing[:MAX_REPORTED])}"
+                )
+            kept = [node_id for node_id in kept if node_id not in old or node_id in new]
+            kept.extend(
+                node_id
+                for node_id in new
+                if node_id in known and node_id not in old and node_id not in kept
+            )
+        requirement_nodes[item.id] = kept
+    for req_id in owners.keys() - requirement_nodes.keys():
+        owner_warnings[req_id] = "새 설계에 없어 담당 노드 변경을 적용하지 못했어요."
     workflow = {
         **flow.model_dump(mode="json"),
         "entry": entry,
@@ -284,8 +326,20 @@ def _with_structure_edits(
         "edges": [edge.model_dump(mode="json") for edge in edges.values()],
         "loop_limits": limits,
     }
+    if not structure_changed:
+        workflow = flow.model_dump(mode="json")
     candidate = _if_no_worse(design, constraints, nodes, workflow, requirement_nodes, renames)
-    return (design, False) if candidate is None else (candidate, True)
+    if candidate is None:
+        for req_id in owners:
+            owner_warnings.setdefault(
+                req_id, "새 설계와 맞지 않아 담당 노드 변경을 적용하지 못했어요."
+            )
+        if structure_changed:
+            warnings.append(
+                "직접 바꾼 노드 추가·삭제나 연결은 새 설계와 맞지 않아 적용하지 못했어요."
+            )
+    warnings.extend(f"요구사항 {key} · {msg}" for key, msg in owner_warnings.items())
+    return (design, not structure_changed) if candidate is None else (candidate, True)
 
 
 def keep_human_edits(
@@ -298,16 +352,12 @@ def keep_human_edits(
         return previous.model_copy(update={"status": "failed", "error": KEPT_AFTER_FAILURE})
 
     base, edited = previous.generated, previous.current
-    design, skipped = _with_node_edits(fresh.current, base, edited, constraints)
+    design, warnings = _with_node_edits(fresh.current, base, edited, constraints)
     design, structure_kept = _with_structure_edits(
-        design, base, edited, previous.human_renames, constraints
+        design, base, edited, previous.human_renames, constraints, warnings
     )
-    warnings = [
-        f"직접 고친 노드 {node_id}는 새 설계와 맞지 않아 적용하지 못했어요." for node_id in skipped
-    ]
-    if not structure_kept:
-        warnings.append("직접 바꾼 노드 추가·삭제나 연결은 새 설계와 맞지 않아 적용하지 못했어요.")
-    design = design.model_copy(update={"warnings": [*design.warnings, *warnings][:MAX_ITEMS]})
+    combined = list(dict.fromkeys([*warnings, *design.warnings]))
+    design = design.model_copy(update={"warnings": combined[:MAX_ITEMS]})
     return fresh.model_copy(
         update={
             "current": design,

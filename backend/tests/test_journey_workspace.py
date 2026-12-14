@@ -8,7 +8,7 @@ import pytest
 from app.config import Settings
 from app.journey.blueprint import _edge_label
 from app.journey.constraints import displaced
-from app.journey.design import DesignState, Edge, LoopLimit, ServiceDesign
+from app.journey.design import MAX_ITEMS, DesignState, Edge, LoopLimit, ServiceDesign
 from app.journey.design_constraints import derive_design_constraints
 from app.journey.design_edit import DesignEdit, apply_design_edit, keep_human_edits
 from app.journey.state import JourneyState
@@ -405,6 +405,7 @@ def edit_of(base, **changes):
         design_revision=base.design_revision,
         nodes=changes.get("nodes", data["nodes"]),
         workflow=changes.get("workflow", data["workflow"]),
+        requirement_nodes=changes.get("requirement_nodes", {}),
         renames=changes.get("renames", {}),
     )
 
@@ -412,7 +413,7 @@ def edit_of(base, **changes):
 def regenerated(base):
     return DesignState(
         status="review_required",
-        current=base.model_copy(update={"design_revision": base.design_revision + 2}),
+        current=base.model_copy(update={"design_revision": base.design_revision + 2}, deep=True),
     )
 
 
@@ -433,7 +434,77 @@ def test_a_field_edit_is_put_on_the_new_design(client):
     assert kept.generated.nodes[0].done_when == base.nodes[0].done_when
 
 
-def test_an_added_node_comes_back_with_its_connections(client):
+def test_regeneration_keeps_fresh_fields_on_an_edited_node(client):
+    base, constraints = carry_setup(client)
+    nodes = base.model_dump(mode="json")["nodes"]
+    nodes[0]["responsibility"] = "직접 고친 역할"
+    edited = apply_design_edit(base, edit_of(base, nodes=nodes), constraints)
+    fresh = regenerated(base)
+    fresh.current.nodes[0] = base.nodes[0].model_copy(update={"on_failure": "새 실패 처리"})
+
+    kept = keep_human_edits(edited_state(base, edited), fresh, constraints)
+
+    assert kept.current.nodes[0].responsibility == "직접 고친 역할"
+    assert kept.current.nodes[0].on_failure == "새 실패 처리"
+
+
+def test_regeneration_reports_conflicts_by_field_and_keeps_user_values(client):
+    base, constraints = carry_setup(client)
+    nodes = base.model_dump(mode="json")["nodes"]
+    worker = next(node for node in nodes if node["id"] == "worker")
+    worker["done_when"] = "직접 정한 완료 기준"
+    worker["model"]["capability"] = "직접 정한 모델 역할"
+    edited = apply_design_edit(base, edit_of(base, nodes=nodes), constraints)
+    data = regenerated(base).current.model_dump(mode="json")
+    new_worker = next(node for node in data["nodes"] if node["id"] == "worker")
+    new_worker["done_when"] = "새 완료 기준"
+    new_worker["model"]["capability"] = "새 역할"
+    new_worker["model"]["fallback_scope"] = "새 예비 모델"
+    data["warnings"] = [f"기존 경고 {i}" for i in range(MAX_ITEMS)]
+    fresh = DesignState(status="review_required", current=ServiceDesign.model_validate(data))
+
+    kept = keep_human_edits(edited_state(base, edited), fresh, constraints)
+
+    merged = next(node for node in kept.current.nodes if node.id == "worker")
+    assert merged.done_when == worker["done_when"]
+    assert merged.model.capability == worker["model"]["capability"]
+    assert merged.model.fallback_scope == "새 예비 모델"
+    assert len(kept.current.warnings) == MAX_ITEMS
+    assert any(
+        "worker" in msg and "model.capability" in msg and "done_when" in msg
+        for msg in kept.current.warnings
+    )
+
+
+def test_regeneration_merges_owner_changes_without_a_graph_change(client):
+    base, constraints = carry_setup(client)
+    req = base.requirements[0]
+    owners = [*req.node_ids, "intake"]
+    edited = apply_design_edit(base, edit_of(base, requirement_nodes={req.id: owners}), constraints)
+    fresh = regenerated(base)
+    fresh.current.requirements[0] = req.model_copy(update={"node_ids": [*req.node_ids, "finish"]})
+
+    kept = keep_human_edits(edited_state(base, edited), fresh, constraints)
+
+    assert set(kept.current.requirements[0].node_ids) == {*owners, "finish"}
+
+
+def test_regeneration_reports_an_owner_edit_when_the_requirement_disappears(client):
+    base, constraints = carry_setup(client)
+    req = base.requirements[0]
+    owners = [*req.node_ids, "intake"]
+    edited = apply_design_edit(base, edit_of(base, requirement_nodes={req.id: owners}), constraints)
+    fresh = regenerated(base)
+    fresh.current.requirements[0] = req.model_copy(update={"id": "R-new"})
+
+    kept = keep_human_edits(edited_state(base, edited), fresh, constraints)
+
+    assert kept.current.requirements[0].node_ids == req.node_ids
+    assert any(req.id in warning for warning in kept.current.warnings)
+
+
+@pytest.mark.parametrize("missing_owner", [False, True])
+def test_an_added_node_comes_back_with_its_connections(client, missing_owner):
     base, constraints = carry_setup(client)
     data = base.model_dump(mode="json")
     first = data["workflow"]["edges"][0]
@@ -455,16 +526,25 @@ def test_an_added_node_comes_back_with_its_connections(client):
             *data["workflow"]["edges"][1:],
         ],
     }
-    edited = apply_design_edit(
-        base, edit_of(base, nodes=[*data["nodes"], extra], workflow=workflow), constraints
-    )
-
-    kept = keep_human_edits(edited_state(base, edited), regenerated(base), constraints)
+    req = base.requirements[0]
+    owners = {req.id: [*req.node_ids, "finish", "human-added"]} if missing_owner else {}
+    edit = edit_of(base, nodes=[*data["nodes"], extra], workflow=workflow, requirement_nodes=owners)
+    edited = apply_design_edit(base, edit, constraints)
+    fresh = regenerated(base)
+    if missing_owner:
+        fresh.current = ServiceDesign.model_validate_json(
+            fresh.current.model_dump_json().replace('"finish"', '"new-finish"')
+        )
+    kept = keep_human_edits(edited_state(base, edited), fresh, constraints)
 
     assert "human-added" in {node.id for node in kept.current.nodes}
     targets = {(edge.source, edge.target) for edge in kept.current.workflow.edges}
     assert (first["source"], "human-added") in targets
     assert not [i for i in kept.current.validation if i.severity == "error"]
+    if missing_owner:
+        assert kept.current.requirements[0].node_ids == [*req.node_ids, "human-added"]
+        messages = [msg for msg in kept.current.warnings if req.id in msg]
+        assert len(messages) == 1 and "finish" in messages[0]
 
 
 def test_an_edit_that_no_longer_fits_is_reported_not_silently_dropped(client):
