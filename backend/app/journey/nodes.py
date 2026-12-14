@@ -241,12 +241,30 @@ def _card_signals(state: JourneyState, card: DecisionCard) -> list[CardSignal]:
     return signals
 
 
-def _recommendation_reason(card: DecisionCard, option_id: str, decider: str) -> str:
+_EXPLICIT_SIGNALS = {
+    ("has_gpu", "no"): "GPU 없음",
+    ("has_gpu", "yes"): "GPU 보유",
+    ("deployment_target", "local_demo"): "로컬 데모",
+}
+
+
+def _recommendation_reason(
+    state: JourneyState, card: DecisionCard, option_id: str, decider: str
+) -> str:
     default = card.default_recommendation
     if decider == "mock":
         # A mock did not read the project: only the card's stated default reason is honest.
         return default.reason if option_id == default.option else ""
     signals = card.signals.get(option_id, ())
+    for name in card.uses:
+        held = state.start_fields.get(name)
+        if not held or held.source not in {"said", "picked"} or not isinstance(held.value, str):
+            continue
+        match = _EXPLICIT_SIGNALS.get((name, held.value))
+        if match and match in signals:
+            reason = f"입력하신 조건 중 ‘{match}’에 맞아요."
+            others = ", ".join(signal for signal in signals if signal != match)
+            return f"{reason} 함께 확인할 조건은 {others}입니다." if others else reason
     return f"이런 경우에 잘 맞아요: {', '.join(signals)}" if signals else ""
 
 
@@ -502,7 +520,7 @@ def build_nodes(registry: Registry, deps: JourneyDeps) -> dict[str, Node]:
                 status="recommended",
                 option_id=verdict.answer,
                 confidence=verdict.confidence,
-                reason=_recommendation_reason(card, verdict.answer, verdict.decider),
+                reason=_recommendation_reason(state, card, verdict.answer, verdict.decider),
                 decider=verdict.decider,
             )
         return {"recommendation": recommendation, "_trace": verdict.trace()}

@@ -5,7 +5,7 @@ import pytest
 from app.journey.deciders.base import DeciderResult
 from app.journey.deciders.mock import MockDecider
 from app.journey.graph import OwnershipError, _guarded, build_graph, journey_config, journey_input
-from app.journey.nodes import resume_command
+from app.journey.nodes import build_nodes, resume_command
 from app.journey.prompts import project_context
 from app.journey.services import JourneyDeps, MockAdvisor
 from app.journey.state import MAX_QUESTIONS_PER_CARD, Advice, GcbDraft, JourneyState, ProjectSpec
@@ -653,6 +653,44 @@ def test_real_decider_explains_recommendation_from_card_signals():
     assert recommendation["decider"] == "jev"
     assert recommendation["option_id"] == "question"
     assert recommendation["reason"].startswith("이런 경우에 잘 맞아요")
+
+
+@pytest.mark.parametrize(
+    "card_id,option,field,value,source,matched",
+    [
+        ("model.provider", "gemini", "has_gpu", "no", "said", "GPU 없음"),
+        ("mlops.model_serving", "vllm", "has_gpu", "yes", "picked", "GPU 보유"),
+        ("cloud.target", "local", "deployment_target", "local_demo", "picked", "로컬 데모"),
+        ("model.provider", "gemini", "has_gpu", "yes", "picked", None),
+        ("model.provider", "gemini", "has_gpu", "no", "default", None),
+        ("model.provider", "gemini", "has_gpu", "no", "recommended", None),
+        ("model.provider", "gemini", "budget", "GPU 없음", "picked", None),
+    ],
+)
+def test_recommendation_distinguishes_explicit_matches_from_general_signals(
+    card_id, option, field, value, source, matched
+):
+    class StubDecider:
+        name = "jev"
+
+        def decide(self, state, question):
+            return DeciderResult(answer=option, confidence=0.9)
+
+    state = JourneyState(
+        journey_id=uuid4(),
+        project_spec=ProjectSpec(idea=IDEA),
+        current_card_id=card_id,
+        start_fields={field: {"value": value, "source": source}},
+    )
+    nodes = build_nodes(REGISTRY, JourneyDeps(decider=StubDecider()))
+    reason = nodes["recommender"](state)["recommendation"].reason
+    signals = REGISTRY.card(card_id).signals[option]
+    if matched:
+        assert reason.startswith(f"입력하신 조건 중 ‘{matched}’에 맞아요.")
+    else:
+        assert reason.startswith("이런 경우에 잘 맞아요")
+    for signal in signals:
+        assert reason.count(signal) == 1
 
 
 # GCB
