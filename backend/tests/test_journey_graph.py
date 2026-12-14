@@ -753,8 +753,64 @@ def test_project_context_preserves_input_sources_and_user_decision_notes():
     prompt = design_user(assumed, derive_design_constraints(assumed, REGISTRY), REGISTRY, [])
     assert '"input_sources"' in prompt
     assert '"decision_notes"' in prompt
-    assert "비식별된 입력만 외부로 전송" in prompt
+    assert prompt.find("비식별된 입력만 외부로 전송") != -1
     assert "이런 경우에 잘 맞아요" not in prompt
+
+
+def test_recommender_passes_option_tradeoffs_and_cost_to_decider():
+    seen = {}
+
+    class CapturingDecider:
+        name = "jev"
+
+        def decide(self, state, question):
+            seen["criteria"] = question.criteria
+            return DeciderResult(answer="exaone", confidence=0.9)
+
+    state = JourneyState(
+        journey_id=uuid4(),
+        project_spec=ProjectSpec(idea=IDEA, budget="무료로만"),
+        current_card_id="model.provider",
+    )
+    nodes = build_nodes(REGISTRY, JourneyDeps(decider=CapturingDecider()))
+    nodes["recommender"](state)
+
+    assert "지금은 무료" in seen["criteria"]["exaone"]
+    assert "호출량 기반" in seen["criteria"]["gemini"]
+    assert "데이터를 외부로 보내지 않습니다" in seen["criteria"]["ollama"]
+    assert seen["criteria"]["exaone"] != seen["criteria"]["gemini"]
+
+
+def test_needs_comparison_names_unconfirmed_card_inputs_and_refreshes_locally():
+    class LowConfidenceDecider:
+        name = "jev"
+
+        def __init__(self):
+            self.calls = 0
+
+        def decide(self, state, question):
+            self.calls += question.id.startswith("recommend.")
+            return DeciderResult(answer=question.choices[0], confidence=0.4)
+
+    advisor = CountingAdvisor()
+    decider = LowConfidenceDecider()
+    spec = {k: v for k, v in COMPLETE_SPEC.items() if k not in BLANK}
+    journey = Journey(spec, JourneyDeps(advisor=advisor, decider=decider))
+    while journey.prompt["type"] == "clarify":
+        journey.send({})
+    while journey.card_id != "model.provider":
+        journey.select(journey.prompt["card"]["options"][0]["option"]["id"])
+
+    rec = journey.prompt["card"]["recommendation"]
+    assert rec["status"] == "needs_comparison"
+    assert rec["option_id"] is None
+    assert "GPU 장비" in rec["reason"] and "예산" in rec["reason"]
+
+    before = advisor.calls + decider.calls
+    journey.send({"action": "signal", "field": "has_gpu", "value": "no"})
+    assert advisor.calls + decider.calls == before
+    updated_reason = journey.prompt["card"]["recommendation"]["reason"]
+    assert "GPU 장비" not in updated_reason and "예산" in updated_reason
 
 
 # GCB
@@ -1121,7 +1177,8 @@ def test_confirming_default_signal_refreshes_recommendation_reason_without_model
     journey = Journey(spec, JourneyDeps(advisor=advisor, decider=decider))
     while journey.prompt["type"] == "clarify":
         journey.send({})
-    advance_to(journey, "model.provider")
+    while journey.card_id != "model.provider":
+        journey.select(journey.prompt["card"]["options"][0]["option"]["id"])
     assert journey.state.start_fields["has_gpu"].source == "default"
     assert journey.prompt["card"]["recommendation"]["reason"].startswith("이런 경우에 잘 맞아요")
     before = advisor.calls + decider.calls
@@ -1142,7 +1199,8 @@ def test_adding_new_non_default_project_info_invalidates_saved_brief():
     journey = Journey(spec, JourneyDeps(advisor=advisor, decider=decider))
     while journey.prompt["type"] == "clarify":
         journey.send({})
-    advance_to(journey, "model.provider")
+    while journey.card_id != "model.provider":
+        journey.select(journey.prompt["card"]["options"][0]["option"]["id"])
     journey.send({"action": "accept_recommendation"})
     assert "model.provider" in journey.state.card_briefs
 

@@ -82,7 +82,7 @@ from app.journey.state import (
     SkippedCard,
 )
 from app.registry.loader import Registry
-from app.registry.schema import DecisionCard
+from app.registry.schema import CardOption, DecisionCard
 
 Node = Callable[[JourneyState], dict[str, Any]]
 
@@ -245,7 +245,44 @@ _EXPLICIT_SIGNALS = {
     ("has_gpu", "no"): "GPU 없음",
     ("has_gpu", "yes"): "GPU 보유",
     ("deployment_target", "local_demo"): "로컬 데모",
+    ("deployment_target", "small_group"): "다중 사용자",
+    ("deployment_target", "public_service"): "다중 사용자",
+    ("budget", "무료로만"): "예산 없음",
+    ("team_size", "혼자"): "혼자 사용",
 }
+
+
+def _option_criterion(card: DecisionCard, option: CardOption) -> str:
+    """Differentiating card details sent to the decider so similar options stay separable."""
+    parts = [option.summary]
+    if signals := card.signals.get(option.id, ()):
+        parts.append(f"적합 조건: {', '.join(signals)}")
+    if option.pros:
+        parts.append(f"장점: {', '.join(option.pros)}")
+    if option.cons:
+        parts.append(f"주의: {', '.join(option.cons)}")
+    if option.cost_nature:
+        parts.append(f"비용: {option.cost_nature}")
+    return " / ".join(parts)
+
+
+def _comparison_reason(state: JourneyState, card: DecisionCard) -> str:
+    """When no option passes the gate (ADR-016), name unconfirmed card inputs the user can pick."""
+    unconfirmed = [
+        FIELDS[name].name_in_text
+        for name in card.uses
+        if name in FIELDS
+        and (
+            name not in state.start_fields
+            or state.start_fields[name].source not in {"said", "picked"}
+        )
+    ]
+    if not unconfirmed:
+        return ""
+    return (
+        f"아직 직접 정하지 않은 조건({', '.join(unconfirmed)})을 위에서 고르거나 "
+        "아래 선택지 설명을 비교해 주세요."
+    )
 
 
 def _recommendation_reason(
@@ -504,7 +541,7 @@ def build_nodes(registry: Registry, deps: JourneyDeps) -> dict[str, Node]:
                 text=f"이 프로젝트에 가장 잘 맞는 선택지는? {card.question}",
                 choices=choices,
                 criteria={
-                    option.id: " / ".join((option.summary, *card.signals.get(option.id, ())))
+                    option.id: _option_criterion(card, option)
                     for option in card.options
                     if option.id in choices
                 },
@@ -513,7 +550,10 @@ def build_nodes(registry: Registry, deps: JourneyDeps) -> dict[str, Node]:
         )
         if verdict.answer is None:
             recommendation = Recommendation(
-                status="needs_comparison", confidence=verdict.confidence, decider=verdict.decider
+                status="needs_comparison",
+                confidence=verdict.confidence,
+                reason=_comparison_reason(state, card),
+                decider=verdict.decider,
             )
         else:
             recommendation = Recommendation(
@@ -538,14 +578,15 @@ def build_nodes(registry: Registry, deps: JourneyDeps) -> dict[str, Node]:
                 evidence=state.evidence,
                 inputs=state.brief_inputs(card.card_id),
             )
-        if (
-            brief is not None
-            and brief.recommendation.status == "recommended"
-            and brief.recommendation.option_id
-        ):
-            refreshed_reason = _recommendation_reason(
-                state, card, brief.recommendation.option_id, brief.recommendation.decider
-            )
+        if brief is not None:
+            if brief.recommendation.status == "recommended" and brief.recommendation.option_id:
+                refreshed_reason = _recommendation_reason(
+                    state, card, brief.recommendation.option_id, brief.recommendation.decider
+                )
+            elif brief.recommendation.status == "needs_comparison":
+                refreshed_reason = _comparison_reason(state, card)
+            else:
+                refreshed_reason = brief.recommendation.reason
             if refreshed_reason != brief.recommendation.reason:
                 brief = brief.model_copy(
                     update={
