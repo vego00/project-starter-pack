@@ -9,6 +9,7 @@ program built from it terminates.
 from app.journey.build_checks import design_issues
 from app.journey.design import ServiceDesign, ValidationIssue
 from app.journey.design_constraints import DesignConstraints
+from app.journey.design_depth import depth_issues
 
 
 class _Issues(list[ValidationIssue]):
@@ -349,4 +350,6 @@ def validate_design(design: ServiceDesign, constraints: DesignConstraints) -> li
     _check_build_rules(design, constraints, issues)
     _check_branches(design, constraints, issues)
     _check_tracing(design, issues)
+    for rule_id, message in depth_issues(design):
+        issues.warning(rule_id, message)
     return list(issues)

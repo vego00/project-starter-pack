@@ -14,7 +14,7 @@ from app.registry.schema import DecisionCard
 ADVISOR_VERSION = "advisor-v2"
 GCB_VERSION = "gcb-v1"
 QA_VERSION = "qa-v1"
-DESIGN_VERSION = "design-v6.2"
+DESIGN_VERSION = "design-v6.3"
 MODULE_VERSION = "module-v1"
 MODULE_CHAT_TURNS = 8
 START_VERSION = "start-v3"
@@ -124,6 +124,15 @@ DESIGN_SYSTEM = """당신은 사용자의 pain point와 결정을 바탕으로 �
 - external_write 도구는 사람 확인 지점 뒤에 둡니다. entry에서 그 노드로 가는 모든 길이 사람 확인 노드를 지나야 하므로, 거절되어 돌아가는 앞 단계 노드에는 external_write 도구를 두지 않습니다. write는 사람 확인 앞에 있어도 됩니다.
 - 에이전트가 있으면 workflow.max_model_calls를 적습니다.
 - tasks는 만들 순서대로 쓰고, depends_on은 앞에 나온 작업만 가리킵니다. 첫 작업은 초보자가 바로 시작할 수 있어야 합니다.
+
+구체성 규칙 (사용자의 글에 해당하는 내용이 있을 때만 적용합니다. 없으면 만들지 않습니다):
+- 여러 자료를 합치거나 대조하면 요구사항의 input과 개발 작업에 각 자료의 출처, 맞추는 기준(키), 정제 방법(중복·결측·형식 통일)을 씁니다. 모르는 것은 unknowns로 둡니다.
+- 수치를 계산하면 계산 순서를 개발 작업이나 code 노드의 responsibility에 단계별로 쓰고, 계산은 모델이 아니라 code 노드가 합니다. 모델이 쓴 설명의 수치는 code 노드가 계산한 값과 대조하는 단계를 두고, 다르면 어디로 가는지 연결선으로 씁니다.
+- 판단이나 분류를 하면 판단마다 근거를 함께 남기게 하고, 근거가 부족하거나 확신이 낮을 때는 단정하지 않고 보류해 사람에게 넘기는 길을 둡니다.
+- 이력이나 재현이 필요하면 실행마다 식별자(run_id)를 만들어 입력, 설정, 결과에 함께 남깁니다.
+- 사람 확인 노드의 on_failure에는 같은 요청이 두 번 들어오거나 승인이 두 번 눌렸을 때 처리를 씁니다.
+- eval_cases에는 정상, 문제가 있는 입력, 해석이 갈리는 애매한 입력을 하나씩은 넣습니다. 계산 결과가 있으면 expect에 다른 방법으로 직접 구한 값과 맞는지 확인하는 방법을 씁니다.
+- 최종 산출물이 여러 개이면 목록으로 적고, 만든 뒤 목록과 대조해 빠진 것이 없는지 확인하는 작업을 둡니다.
 
 내용 규칙:
 - 입력에 없는 사실, 수치, 제품, 도구를 사실처럼 만들지 않습니다. 모르는 것은 unknowns에 적습니다.

@@ -193,7 +193,14 @@ def template_design(state: JourneyState, constraints: DesignConstraints) -> Serv
     loop = ["worker", "reviewer"]
     if wants_human:
         nodes.append(
-            _template_node("approval", "human", "사람이 결과를 확인한다", ["checked"], ["approved"])
+            _template_node(
+                "approval",
+                "human",
+                "사람이 결과를 확인한다",
+                ["checked"],
+                ["approved"],
+                on_failure="이미 처리된 요청이 다시 오면 중복으로 보고 한 번만 처리한다",
+            )
         )
         edges += [
             {"source": "approval", "target": "finish", "condition": "승인"},
@@ -232,11 +239,17 @@ def template_design(state: JourneyState, constraints: DesignConstraints) -> Serv
             },
             "eval_cases": [
                 {"id": "E-1", "given": "대표 입력 한 건", "expect": "기대 결과를 직접 정해야 해요"},
+                {"id": "E-2", "given": "문제가 있는 입력 한 건", "expect": "오류를 알리고 멈춘다"},
+                {
+                    "id": "E-3",
+                    "given": "여러 뜻으로 읽히는 입력",
+                    "expect": "추측하지 않고 되묻는다",
+                },
                 # A search design must also say what happens when nothing matches (ADR-026).
                 *(
                     [
                         {
-                            "id": "E-2",
+                            "id": "E-4",
                             "given": "찾을 것이 없는 입력",
                             "expect": "찾지 못했다고 알린다",
                         }

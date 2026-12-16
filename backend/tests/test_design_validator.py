@@ -85,6 +85,7 @@ def valid_design():
         "eval_cases": [
             {"id": "E-1", "given": "강의 질문", "expect": "출처가 있다"},
             {"id": "E-2", "given": "자료에 없는 질문", "expect": "찾지 못했다고 답한다"},
+            {"id": "E-3", "given": "여러 뜻으로 읽히는 질문", "expect": "되묻는다"},
         ],
         "tasks": [
             {"id": "T-1", "title": "답변 노드", "inputs": "예시 질문", "produces": "함수",
@@ -392,6 +393,7 @@ def test_the_pipeline_limit_has_no_upper_bound():
 
 def add_human(d):
     d["nodes"].append(node("approve", "human", inputs=["final"], outputs=["ok"]))
+    d["nodes"][-1]["on_failure"] = "이미 처리된 요청이 다시 오면 중복으로 보고 무시한다"
     d["workflow"]["edges"] = [
         edge for edge in d["workflow"]["edges"] if edge["target"] != "publish"
     ] + [
@@ -614,3 +616,89 @@ def test_a_responsibility_that_mentions_vectors_is_not_read():
     by_id(fields, "answer")["responsibility"] = "벡터 검색 없이 태그로 메모를 찾는다"
 
     assert issues(fields, constraints(vector_store="none")) == []
+
+
+def _thin(change):
+    return {i.rule_id: i for i in issues(changed(change))}
+
+
+def test_a_join_requirement_without_a_key_or_cleaning_step_is_flagged():
+    def join(d):
+        d["requirements"][0]["problem"] = "두 자료를 합쳐서 대조해야 한다"
+
+    assert _thin(join)["depth.join_unspecified"].severity == "warning"
+
+    def keyed(d):
+        join(d)
+        d["tasks"][0]["inputs"] = "두 자료와 합칠 때 쓰는 키 컬럼, 중복 제거 규칙"
+
+    assert "depth.join_unspecified" not in _thin(keyed)
+
+
+def test_a_calculation_requirement_needs_a_cross_check_of_the_model_output():
+    def calc(d):
+        d["requirements"][0]["expected_output"] = "항목별 합계와 비율을 계산한 결과"
+
+    found = _thin(calc)
+    assert "depth.calc_not_checked" in found
+
+    def checked(d):
+        calc(d)
+        d["eval_cases"][0]["expect"] = "모델이 말한 수치가 코드로 다시 계산한 값과 일치한다"
+
+    assert "depth.calc_not_checked" not in _thin(checked)
+
+
+def test_a_judgement_requirement_needs_evidence_and_a_hold_back_rule():
+    def judge(d):
+        d["requirements"][0]["problem"] = "이상 여부를 판단해야 한다"
+
+    assert "depth.judgement_unbounded" in _thin(judge)
+
+    def held(d):
+        judge(d)
+        by_id(d, "answer")["on_failure"] = (
+            "근거가 부족하거나 확신이 낮으면 보류하고 사람에게 넘긴다"
+        )
+
+    assert "depth.judgement_unbounded" not in _thin(held)
+
+
+def test_a_history_requirement_needs_a_run_identifier():
+    def history(d):
+        d["requirements"][0]["success_example"] = "지난 결과를 이력으로 추적할 수 있다"
+
+    assert "depth.run_not_traceable" in _thin(history)
+
+    def ided(d):
+        history(d)
+        by_id(d, "publish")["outputs"].append({"name": "run_id", "type": "str"})
+
+    assert "depth.run_not_traceable" not in _thin(ided)
+
+
+def test_a_human_approval_needs_a_duplicate_submit_rule():
+    def approve(d):
+        d["nodes"].append(node("review", "human", inputs=["draft"], outputs=["approved"]))
+
+    assert "depth.approval_repeatable" in _thin(approve)
+
+    def once(d):
+        approve(d)
+        by_id(d, "review")["on_failure"] = "이미 처리된 요청이 다시 오면 중복으로 보고 무시한다"
+
+    assert "depth.approval_repeatable" not in _thin(once)
+
+
+def test_core_requirements_need_normal_problem_and_ambiguous_cases():
+    def two_cases(d):
+        d["eval_cases"] = d["eval_cases"][:1]
+
+    assert "depth.eval_cases_thin" in _thin(two_cases)
+
+
+def test_the_design_prompt_asks_for_the_details_the_validator_looks_for():
+    from app.journey.prompts import DESIGN_SYSTEM
+
+    for cue in ("키", "대조", "보류", "run_id", "두 번", "애매한"):
+        assert cue in DESIGN_SYSTEM
