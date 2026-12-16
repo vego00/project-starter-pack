@@ -469,9 +469,181 @@ def _requirement_skill(name: str, req: Requirement, spec: BuildSpec) -> str:
                     f"- 기대 결과: {_inline(case.expect)}",
                 ]
             )
+    body += _procedure_lines(req, spec)
+    body += _verification_lines(req, spec)
+    body += _uncertainty_lines(req, spec)
+    body += _question_lines(req, spec)
     return _skill(
         name, f"{req.id} 요구를 구현하고 검증할 때 사용한다. {_inline(req.problem)[:180]}", body
     )
+
+
+def _flow_order(design: ServiceDesign, node_ids: list[str]) -> list[str]:
+    """The requirement's nodes in the order the workflow reaches them from its entry."""
+    reached = [design.workflow.entry]
+    for node in reached:
+        reached += [
+            e.target for e in design.workflow.edges if e.source == node and e.target not in reached
+        ]
+    wanted = set(node_ids)
+    return [n for n in reached if n in wanted] + [n for n in node_ids if n not in reached]
+
+
+def _requirement_nodes(req: Requirement, design: ServiceDesign) -> list:
+    nodes = {node.id: node for node in design.nodes}
+    return [nodes[i] for i in _flow_order(design, req.node_ids) if i in nodes]
+
+
+def _procedure_lines(req: Requirement, spec: BuildSpec) -> list[str]:
+    design = spec.design
+    fields = {f.name: f for f in design.state_fields}
+    lines = ["", "## 구현 절차", ""]
+    if spec.stack:
+        lines += ["구현 환경:", *_bullets(list(spec.stack)), ""]
+    step = 1
+    lines.append(
+        f"{step}. 입력 `{_inline(req.input)}`의 실제 샘플을 구한다. 사용자가 준 자료가 없으면 "
+        "만들지 말고 아래 빌더 질문으로 요청한다."
+    )
+    for node in _requirement_nodes(req, design):
+        step += 1
+        ports_in = _ports(node.inputs)
+        ports_out = _ports(node.outputs)
+        written = [
+            f"`{port.name}`(수명 {fields[port.name].lifetime})"
+            for port in node.outputs
+            if port.name in fields and node.id in fields[port.name].writers
+        ]
+        tools = [f"`{t.name}`({t.access})" for t in node.tools]
+        lines.append(
+            f"{step}. `{node.id}`({node.kind}) 구현: {ports_in}를 받아 "
+            f"'{_inline(node.responsibility)}'를 수행하고 {ports_out}를 만든다."
+            + (f" 상태 필드 기록: {', '.join(written)}." if written else "")
+            + (f" 쓸 수 있는 도구: {', '.join(tools)}." if tools else " 도구는 쓰지 않는다.")
+        )
+        lines.append(
+            f"   - 끝난 것으로 보는 때: {_inline(node.done_when)}. 이 노드만 입력 샘플로 "
+            "단독 실행해 확인한 뒤 다음으로 간다."
+        )
+        if node.kind == "agent":
+            lines.append(
+                "   - 모델 출력은 형식(출력 필드와 타입)과 의미(위 완료 기준)를 모두 코드로 검증하고, "
+                "통과하지 못하면 실패 경로로 보낸다."
+            )
+        if node.kind == "human":
+            lines.append(
+                "   - 사람이 답하기 전에는 상태를 저장해 두고 다음으로 넘어가지 않는다. 같은 요청이 "
+                "두 번 들어와도 한 번만 반영한다."
+            )
+        if any(t.access == "external_write" for t in node.tools):
+            lines.append("   - 외부에 쓰기 전에 쓸 내용을 사용자에게 보이고 확인받는다.")
+    step += 1
+    lines.append(
+        f"{step}. 위 노드를 아래 진행 경로·실패 경로 그대로 잇고, 대표 샘플을 넣어 끝까지 "
+        "한 번 실행한다. 기대 결과 형태를 확인하면 이 요구 구현이 끝난다."
+    )
+    return lines
+
+
+def _verification_lines(req: Requirement, spec: BuildSpec) -> list[str]:
+    design = spec.design
+    lines = ["", "## 검증 절차", ""]
+    n = 0
+
+    def add(text: str) -> None:
+        nonlocal n
+        n += 1
+        lines.append(f"{n}. {text}")
+
+    for node in _requirement_nodes(req, design):
+        add(
+            f"`{node.id}`: 실행 뒤 출력 {_ports(node.outputs)}이 모두 채워졌고 타입이 맞는지, "
+            f"완료 기준 '{_inline(node.done_when)}'을 만족하는지 확인한다."
+        )
+    for case in design.eval_cases:
+        if case.id in req.eval_case_ids:
+            add(
+                f"{case.id}: 입력 '{_inline(case.given)}'로 실제 실행해 결과를 기대 "
+                f"'{_inline(case.expect)}'와 비교하고 통과 또는 실패로 판정한다."
+            )
+    for node in _requirement_nodes(req, design):
+        add(
+            f"`{node.id}`의 실패를 일부러 일으켜(입력 누락, 도구 오류, 모델 출력 형식 위반 중 "
+            f"해당하는 것) '{_inline(node.on_failure)}'대로 처리되는지 확인한다."
+        )
+    for limit in design.workflow.loop_limits:
+        if set(req.node_ids).intersection(limit.node_ids):
+            add(
+                f"{', '.join(limit.node_ids)}가 계속 되돌아가는 입력으로 최대 "
+                f"{limit.max_iterations}회 뒤 `{limit.on_exceeded}`로 빠지는지 확인한다."
+            )
+    add(
+        f"성공 예시 '{_inline(req.success_example)}'와 같은 모양의 결과가 나오는지 "
+        "대조한다. 다르면 통과로 적지 않는다."
+    )
+    add(
+        "각 확인의 실제 입력, 실제 결과, 통과·실패 판정을 `docs/build-notes.md`에 적는다. "
+        "실행하지 않은 확인은 통과로 적지 않는다."
+    )
+    return lines
+
+
+def _uncertainty_lines(req: Requirement, spec: BuildSpec) -> list[str]:
+    design = spec.design
+    lines = ["", "## 실패와 불확실할 때", ""]
+    for node in _requirement_nodes(req, design):
+        lines.append(f"- `{node.id}` 실패: {_inline(node.on_failure)}")
+    lines += [
+        "- 입력이 비었거나 설계의 형식과 다르면 진행하지 말고 어느 필드가 문제인지 알린다.",
+        "- 모델 출력이 검증을 통과하지 못하면 정해진 재시도 한도 안에서만 다시 시도하고, "
+        "한도를 넘으면 설계의 실패 경로로 보낸다.",
+        "- 근거가 부족하거나 확신이 낮으면 추측으로 채우지 말고 '보류'로 표시해 사용자에게 묻는다.",
+        "- 설계에 없는 값(형식, 기준값, 이름)은 만들어 쓰지 않는다. 아래 빌더 질문에 더하고 "
+        "사용자 답을 받은 뒤 정한다.",
+    ]
+    return lines
+
+
+def _question_lines(req: Requirement, spec: BuildSpec) -> list[str]:
+    design = spec.design
+    nodes = _requirement_nodes(req, design)
+    declared = {f.name for f in design.state_fields}
+    items = []
+    if req.is_assumption:
+        items.append("이 요구는 사용자 글에 근거가 없는 가정이다. 만들기 전에 필요한지 확인한다.")
+    if spec.notice:
+        items.append("설계가 참고용 템플릿이나 시험용이다. 아래 값은 실제 분석 결과가 아니다.")
+    items.append(
+        f"입력은 `{_inline(req.input)}`로만 정의되어 있다. 실제 파일·필드·단위가 드러나는 "
+        "샘플을 사용자에게 요청한다."
+    )
+    if not req.eval_case_ids:
+        items.append("이 요구에 평가 사례가 없다. 정상, 실패, 애매한 입력을 사용자에게 요청한다.")
+    else:
+        items.append(
+            f"평가 사례는 {len(req.eval_case_ids)}건이다. 정상·실패·애매한 입력 중 빠진 종류는 "
+            "사례를 지어내지 말고 사용자에게 요청한다."
+        )
+    if not nodes:
+        items.append("이 요구를 맡은 노드가 없다. 어디서 처리할지 사용자에게 묻는다.")
+    if not req.task_ids:
+        items.append("연결된 개발 작업이 없다. 구현 순서를 사용자와 정한다.")
+    undeclared = sorted(
+        {p.name for n in nodes for p in [*n.inputs, *n.outputs] if p.name not in declared}
+    )
+    if undeclared:
+        items.append(
+            f"상태 필드로 선언되지 않은 입출력: {', '.join(f'`{n}`' for n in undeclared)}. "
+            "저장 위치·수명·형식을 사용자와 정한다."
+        )
+    if design.workflow.max_model_calls is None and any(n.kind == "agent" for n in nodes):
+        items.append("모델 호출 한도가 미정이다. 한도를 사용자에게 묻는다.")
+    items += [
+        f"설계의 미확인 사항: {_inline(u.text)}"
+        + (" (확인 전 진행 불가)" if u.blocks_confirmation else "")
+        for u in design.unknowns
+    ]
+    return ["", "## 설계에 없는 것과 빌더 질문", "", *[f"- {item}" for item in items]]
 
 
 def _build_skill(design: ServiceDesign) -> str:
@@ -500,6 +672,16 @@ def _verify_skill(spec: BuildSpec) -> str:
     body += [*[f"- {rule}" for rule in spec.verify_rules], ""] if spec.verify_rules else []
     for case in spec.design.eval_cases:
         body += [f"- {case.id}: {_inline(case.given)} → {_inline(case.expect)}"]
+    body += [
+        "",
+        "## 확인 절차",
+        "",
+        "1. 사례마다 위 입력으로 구현한 서비스를 실제로 실행한다.",
+        "2. 실제 결과를 기대 결과와 비교해 통과 또는 실패로 판정한다.",
+        "3. 사례, 입력, 실제 결과, 판정을 `docs/build-notes.md`에 적는다. 실행하지 못한 사례는 "
+        "통과로 적지 않고 이유를 적는다.",
+        "4. 실패하면 원인이 구현인지 설계 빈칸인지 구분해 적고, 설계 빈칸이면 사용자에게 묻는다.",
+    ]
     return _skill(
         "verify-design", "구현한 기능이 설계의 평가 사례를 통과하는지 확인할 때 사용한다.", body
     )
