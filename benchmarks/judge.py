@@ -15,6 +15,7 @@ import argparse
 import concurrent.futures as cf
 import json
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -137,7 +138,7 @@ def judge_one(prompt: str, timeout_s: int = 900) -> dict:
         answer = Path(folder, "answer.json")
         done = subprocess.run(
             [
-                "codex",
+                shutil.which("codex.cmd") or shutil.which("codex") or "codex",
                 "exec",
                 "-",
                 "--skip-git-repo-check",
@@ -156,6 +157,7 @@ def judge_one(prompt: str, timeout_s: int = 900) -> dict:
             cwd=folder,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=timeout_s,
         )
         if done.returncode != 0 or not answer.exists():
