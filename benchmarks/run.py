@@ -458,7 +458,10 @@ class CaseTimeout(BaseException):
 
 @contextmanager
 def deadline(seconds):
-    # The CLI runs on the main thread on Linux/WSL. Interrupt the call, not a detached thread.
+    # The CLI runs on the main thread on Linux/WSL. On Windows SIGALRM is absent; rely on HTTP timeouts.
+    if not hasattr(signal, "SIGALRM"):
+        yield
+        return
     previous = signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(CaseTimeout()))
     signal.setitimer(signal.ITIMER_REAL, seconds)
     try:

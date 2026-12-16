@@ -8,6 +8,7 @@ measured 2026-11-19). It runs in an empty folder with slash commands off and its
 """
 
 import json
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -57,7 +58,7 @@ class AgyDesigner:
             try:
                 done = subprocess.run(
                     [
-                        "agy",
+                        shutil.which("agy") or "agy",
                         "--print",
                         message,
                         "--model",
@@ -73,6 +74,7 @@ class AgyDesigner:
                     cwd=folder,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
                     timeout=self._timeout,
                 )
             except subprocess.TimeoutExpired as exc:
