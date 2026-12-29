@@ -35,6 +35,8 @@ import {
   useProjects,
 } from "./projects";
 import { StartChat } from "./startChat";
+import { LlmSettingsModal } from "./LlmSettingsModal";
+import { useLlmSettings } from "./llmSettings";
 import { ThemeToggle } from "./theme";
 
 const LAST_JOURNEY_KEY = "starter-pack:last-journey:v1";
@@ -104,6 +106,8 @@ export default function App() {
   const [confirmingRestart, setConfirmingRestart] = useState(false);
   const [side, setSide] = useState<SideView>("summary");
   const [listing, setListing] = useState(false);
+  const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
+  const llmSettings = useLlmSettings();
   // A shared link that does not open: gone, mistyped, or made under another account.
   const [missingLink, setMissingLink] = useState<string | null>(null);
   const projects = useProjects();
@@ -497,9 +501,19 @@ export default function App() {
               </button>
             ))}
           {account && <AccountMenu email={account} />}
+          <button
+            type="button"
+            className={`quiet llm-trigger${llmSettings ? " is-active" : ""}`}
+            onClick={() => setLlmSettingsOpen(true)}
+          >
+            {llmSettings ? `내 모델 · ${llmSettings.model}` : "API 키 설정"}
+          </button>
           <ThemeToggle />
         </div>
       </header>
+      {llmSettingsOpen && (
+        <LlmSettingsModal onClose={() => setLlmSettingsOpen(false)} />
+      )}
       {error && (
         <p className="alert page-alert" role="alert">
           {error}
