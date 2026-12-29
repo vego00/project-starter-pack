@@ -1,4 +1,6 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
@@ -113,9 +115,8 @@ describe("personal BYOK settings", () => {
     const trigger = screen.getByRole("button", { name: "API 키 설정" });
     await user.click(trigger);
 
-    expect(
-      screen.getByRole("dialog", { name: "내 API 키 · 모델 설정" }),
-    ).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", { name: "내 API 키 · 모델 설정" });
+    expect(dialog).toBeInTheDocument();
 
     await waitFor(() =>
       expect(screen.getByRole("option", { name: "OpenAI" })).toBeInTheDocument(),
@@ -127,7 +128,7 @@ describe("personal BYOK settings", () => {
     await user.click(screen.getByRole("button", { name: "연결 확인" }));
 
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
+      expect(within(dialog).getByRole("status")).toHaveTextContent(
         "연결 확인 완료 (gpt-6.2-astra)",
       ),
     );
