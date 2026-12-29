@@ -644,6 +644,30 @@ describe("decision card", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows actionable guidance under 비교 필요 when reason is provided", async () => {
+    await startWith(
+      journey({
+        prompt: decisionPrompt(
+          {},
+          {
+            recommendation: {
+              status: "needs_comparison",
+              option_id: null,
+              confidence: 0.4,
+              reason: "아직 직접 정하지 않은 조건(GPU 장비, 예산)을 위에서 고르거나 아래 선택지 설명을 비교해 주세요.",
+              decider: "jev",
+            },
+          },
+        ),
+      }),
+    );
+
+    expect(
+      await screen.findByText("비교 필요: 하나를 추천할 근거가 부족해요."),
+    ).toBeVisible();
+    expect(screen.getByText(/아직 직접 정하지 않은 조건\(GPU 장비, 예산\)/)).toBeVisible();
+  });
+
   it("shows confidence only from a real decider", async () => {
     await startWith(
       journey({

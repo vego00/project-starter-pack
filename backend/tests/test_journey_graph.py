@@ -1,14 +1,24 @@
 import json
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 from app.journey.deciders.base import DeciderResult
 from app.journey.deciders.mock import MockDecider
+from app.journey.design_constraints import derive_design_constraints
 from app.journey.graph import OwnershipError, _guarded, build_graph, journey_config, journey_input
-from app.journey.nodes import resume_command
-from app.journey.prompts import project_context
+from app.journey.nodes import build_nodes, resume_command
+from app.journey.prompts import design_user, project_context
 from app.journey.services import JourneyDeps, MockAdvisor
-from app.journey.state import MAX_QUESTIONS_PER_CARD, Advice, GcbDraft, JourneyState, ProjectSpec
+from app.journey.start import StartValue
+from app.journey.state import (
+    MAX_QUESTIONS_PER_CARD,
+    Advice,
+    Decision,
+    GcbDraft,
+    JourneyState,
+    ProjectSpec,
+)
 from app.registry.loader import Registry, load_registry
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -655,6 +665,154 @@ def test_real_decider_explains_recommendation_from_card_signals():
     assert recommendation["reason"].startswith("이런 경우에 잘 맞아요")
 
 
+@pytest.mark.parametrize(
+    "card_id,option,field,value,source,matched",
+    [
+        ("model.provider", "gemini", "has_gpu", "no", "said", "GPU 없음"),
+        ("mlops.model_serving", "vllm", "has_gpu", "yes", "picked", "GPU 보유"),
+        ("cloud.target", "local", "deployment_target", "local_demo", "picked", "로컬 데모"),
+        ("model.provider", "gemini", "has_gpu", "yes", "picked", None),
+        ("model.provider", "gemini", "has_gpu", "no", "default", None),
+        ("model.provider", "gemini", "has_gpu", "no", "recommended", None),
+        ("model.provider", "gemini", "budget", "GPU 없음", "picked", None),
+    ],
+)
+def test_recommendation_distinguishes_explicit_matches_from_general_signals(
+    card_id, option, field, value, source, matched
+):
+    class StubDecider:
+        name = "jev"
+
+        def decide(self, state, question):
+            return DeciderResult(answer=option, confidence=0.9)
+
+    state = JourneyState(
+        journey_id=uuid4(),
+        project_spec=ProjectSpec(idea=IDEA),
+        current_card_id=card_id,
+        start_fields={field: {"value": value, "source": source}},
+    )
+    nodes = build_nodes(REGISTRY, JourneyDeps(decider=StubDecider()))
+    reason = nodes["recommender"](state)["recommendation"].reason
+    signals = REGISTRY.card(card_id).signals[option]
+    if matched:
+        assert reason.startswith(f"입력하신 조건 중 ‘{matched}’에 맞아요.")
+    else:
+        assert reason.startswith("이런 경우에 잘 맞아요")
+    for signal in signals:
+        assert reason.count(signal) == 1
+
+
+def test_project_context_preserves_input_sources_and_user_decision_notes():
+    now = datetime.now(UTC)
+    assumed = JourneyState(
+        journey_id=uuid4(),
+        project_spec=ProjectSpec(idea=IDEA, goal="목표", has_gpu=False),
+        start_fields={
+            "has_gpu": {"value": "no", "source": "default"},
+            "goal": {"value": "목표", "source": "recommended"},
+            "boundary": {"value": "따로 없음", "source": "recommended"},
+        },
+        decisions={
+            "model.provider": Decision(
+                card_id="model.provider",
+                card_version=1,
+                option_id="gemini",
+                by="user",
+                rationale="  비식별된 입력만 외부로 전송  ",
+                at=now,
+            ),
+            "cloud.target": Decision(
+                card_id="cloud.target",
+                card_version=1,
+                option_id="local",
+                by="recommended",
+                rationale="이런 경우에 잘 맞아요: 로컬 데모",
+                at=now,
+            ),
+        },
+    )
+    explicit = assumed.model_copy(
+        update={
+            "start_fields": {
+                "has_gpu": StartValue(value="no", source="picked"),
+                "goal": StartValue(value="목표", source="said"),
+            }
+        }
+    )
+
+    assumed_ctx = project_context(assumed, REGISTRY)
+    explicit_ctx = project_context(explicit, REGISTRY)
+
+    assert assumed_ctx["project"] == explicit_ctx["project"]
+    assert assumed_ctx["input_sources"] == {"has_gpu": "default", "goal": "recommended"}
+    assert explicit_ctx["input_sources"] == {"has_gpu": "picked", "goal": "said"}
+    assert "boundary" not in assumed_ctx["input_sources"]
+    assert assumed_ctx["decision_notes"] == {"model.provider": "비식별된 입력만 외부로 전송"}
+
+    prompt = design_user(assumed, derive_design_constraints(assumed, REGISTRY), REGISTRY, [])
+    assert '"input_sources"' in prompt
+    assert '"decision_notes"' in prompt
+    assert prompt.find("비식별된 입력만 외부로 전송") != -1
+    assert "이런 경우에 잘 맞아요" not in prompt
+
+
+def test_recommender_passes_option_tradeoffs_and_cost_to_decider():
+    seen = {}
+
+    class CapturingDecider:
+        name = "jev"
+
+        def decide(self, state, question):
+            seen["criteria"] = question.criteria
+            return DeciderResult(answer="exaone", confidence=0.9)
+
+    state = JourneyState(
+        journey_id=uuid4(),
+        project_spec=ProjectSpec(idea=IDEA, budget="무료로만"),
+        current_card_id="model.provider",
+    )
+    nodes = build_nodes(REGISTRY, JourneyDeps(decider=CapturingDecider()))
+    nodes["recommender"](state)
+
+    assert "지금은 무료" in seen["criteria"]["exaone"]
+    assert "호출량 기반" in seen["criteria"]["gemini"]
+    assert "데이터를 외부로 보내지 않습니다" in seen["criteria"]["ollama"]
+    assert seen["criteria"]["exaone"] != seen["criteria"]["gemini"]
+
+
+def test_needs_comparison_names_unconfirmed_card_inputs_and_refreshes_locally():
+    class LowConfidenceDecider:
+        name = "jev"
+
+        def __init__(self):
+            self.calls = 0
+
+        def decide(self, state, question):
+            self.calls += question.id.startswith("recommend.")
+            return DeciderResult(answer=question.choices[0], confidence=0.4)
+
+    advisor = CountingAdvisor()
+    decider = LowConfidenceDecider()
+    spec = {k: v for k, v in COMPLETE_SPEC.items() if k not in BLANK}
+    journey = Journey(spec, JourneyDeps(advisor=advisor, decider=decider))
+    while journey.prompt["type"] == "clarify":
+        journey.send({})
+    while journey.card_id != "model.provider":
+        journey.select(journey.prompt["card"]["options"][0]["option"]["id"])
+
+    rec = journey.prompt["card"]["recommendation"]
+    assert rec["status"] == "needs_comparison"
+    assert rec["option_id"] is None
+    assert "GPU 장비" in rec["reason"] and "예산" in rec["reason"]
+
+    before = advisor.calls + decider.calls
+    journey.send({"action": "signal", "field": "has_gpu", "value": "no"})
+    assert advisor.calls + decider.calls == before
+    updated_reason = journey.prompt["card"]["recommendation"]["reason"]
+    assert "GPU 장비" not in updated_reason and "예산" in updated_reason
+
+
 # GCB
 def test_idea_only_starts_at_gcb_with_an_empty_form_when_no_model_is_connected():
     journey = Journey({"idea": IDEA})
@@ -999,6 +1157,68 @@ def test_picking_the_value_a_card_already_has_changes_nothing():
     assert calls() == before
     assert journey.state.info_changed is False
     assert runs(journey, "composer") == composed
+
+
+def test_confirming_default_signal_refreshes_recommendation_reason_without_model_call():
+    advisor = CountingAdvisor()
+
+    class CountingJev:
+        name = "jev"
+
+        def __init__(self):
+            self.calls = 0
+
+        def decide(self, state, question):
+            self.calls += question.id.startswith("recommend.")
+            return DeciderResult(answer=question.choices[0], confidence=0.9)
+
+    decider = CountingJev()
+    spec = {k: v for k, v in COMPLETE_SPEC.items() if k not in BLANK}
+    journey = Journey(spec, JourneyDeps(advisor=advisor, decider=decider))
+    while journey.prompt["type"] == "clarify":
+        journey.send({})
+    while journey.card_id != "model.provider":
+        journey.select(journey.prompt["card"]["options"][0]["option"]["id"])
+    assert journey.state.start_fields["has_gpu"].source == "default"
+    assert journey.prompt["card"]["recommendation"]["reason"].startswith("이런 경우에 잘 맞아요")
+    before = advisor.calls + decider.calls
+
+    journey.send({"action": "signal", "field": "has_gpu", "value": "no"})
+
+    assert advisor.calls + decider.calls == before
+    assert journey.state.info_changed is False
+    assert journey.state.start_fields["has_gpu"].source == "picked"
+    assert journey.prompt["card"]["recommendation"]["reason"].startswith(
+        "입력하신 조건 중 ‘GPU 없음’에 맞아요."
+    )
+
+
+def test_adding_new_non_default_project_info_invalidates_saved_brief():
+    advisor, decider = CountingAdvisor(), CountingDecider()
+    spec = {k: v for k, v in COMPLETE_SPEC.items() if k not in (*BLANK, "data_traits")}
+    journey = Journey(spec, JourneyDeps(advisor=advisor, decider=decider))
+    while journey.prompt["type"] == "clarify":
+        journey.send({})
+    while journey.card_id != "model.provider":
+        journey.select(journey.prompt["card"]["options"][0]["option"]["id"])
+    journey.send({"action": "accept_recommendation"})
+    assert "model.provider" in journey.state.card_briefs
+
+    # New explicit privacy constraint arrives later (not a card default).
+    updated_spec = journey.state.project_spec.model_copy(update={"data_traits": ["개인정보 포함"]})
+    updated_fields = {
+        **{k: v.model_dump(mode="json") for k, v in journey.state.start_fields.items()},
+        "data_traits": {"value": ["개인정보 포함"], "source": "picked"},
+    }
+    journey.graph.update_state(
+        journey.config,
+        {"project_spec": updated_spec.model_dump(mode="json"), "start_fields": updated_fields},
+    )
+
+    before = advisor.calls + decider.calls
+    journey.send({"action": "revise", "card_id": "model.provider"})
+
+    assert advisor.calls + decider.calls == before + 2
 
 
 def test_a_brief_saved_without_its_inputs_keeps_the_old_rule():

@@ -531,9 +531,10 @@ export function DecisionView({
           <PreparingNote failed={prepareFailed} onRetry={onRetryPrepare} />
         ) : (
           !recommendedView && (
-            <p className="note">
+            <div className="note">
               <strong>비교 필요: 하나를 추천할 근거가 부족해요.</strong>
-            </p>
+              {recommendation?.reason && <p>{recommendation.reason}</p>}
+            </div>
           )
         )}
         <p className="sr-only" role="status">

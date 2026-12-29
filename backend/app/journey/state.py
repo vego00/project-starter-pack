@@ -183,12 +183,16 @@ class BriefInputs(BaseModel):
 
     project: dict[str, Any]
     decided: dict[CardId, str]
+    default_fields: list[str] = []
 
     def still_hold(self, now: "BriefInputs") -> bool:
-        """Nothing the brief saw has changed. Values that appeared since are not compared."""
-        return all(now.project.get(k) == v for k, v in self.project.items()) and all(
-            now.decided.get(k) == v for k, v in self.decided.items()
-        )
+        """Nothing the brief saw has changed, and no new non-default project info appeared."""
+        if not all(now.project.get(k) == v for k, v in self.project.items()):
+            return False
+        if not all(now.decided.get(k) == v for k, v in self.decided.items()):
+            return False
+        now_defaults = set(now.default_fields)
+        return not any(k not in self.project and k not in now_defaults for k in now.project)
 
 
 class CardBrief(BaseModel):
@@ -295,9 +299,13 @@ class JourneyState(BaseModel):
     trace: Annotated[list[NodeEvent], operator.add] = []
 
     def brief_inputs(self, card_id: CardId) -> BriefInputs:
+        project = self.project_spec.model_dump(mode="json", exclude_none=True)
         return BriefInputs(
-            project=self.project_spec.model_dump(mode="json", exclude_none=True),
+            project=project,
             decided={c: d.option_id for c, d in self.all_decisions.items() if c != card_id},
+            default_fields=[
+                k for k, v in self.start_fields.items() if k in project and v.source == "default"
+            ],
         )
 
     @property
