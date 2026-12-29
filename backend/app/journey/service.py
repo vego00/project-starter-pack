@@ -285,12 +285,25 @@ class JourneyService:
         self, registry: Registry, checkpointer: Checkpointer, deps: JourneyDeps | None = None
     ):
         self._registry = registry
+        self._checkpointer = checkpointer
         self._module_rules = default_module_rules()
         self._deps = deps or JourneyDeps()
         self._graph = build_graph(registry, checkpointer=checkpointer, deps=self._deps)
         # Orders actions within this process. More than one backend instance needs a DB lock.
         self._locks: WeakValueDictionary[UUID, Any] = WeakValueDictionary()
         self._locks_guard = Lock()
+
+    def with_deps(self, deps: JourneyDeps) -> "JourneyService":
+        """Returns a request-scoped service sharing persistence and per-journey locks."""
+        clone = object.__new__(JourneyService)
+        clone._registry = self._registry
+        clone._checkpointer = self._checkpointer
+        clone._module_rules = self._module_rules
+        clone._deps = deps
+        clone._graph = build_graph(self._registry, checkpointer=self._checkpointer, deps=deps)
+        clone._locks = self._locks
+        clone._locks_guard = self._locks_guard
+        return clone
 
     def start(self, spec: ProjectSpec) -> JourneyView:
         journey_id = uuid4()

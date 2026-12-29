@@ -4,25 +4,29 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 from uuid import UUID
 
+import httpx
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
+from google.genai import errors as genai_errors
 from langgraph.types import Checkpointer
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.config import Settings
 from app.journey.blueprint import BlueprintExample
 from app.journey.design import ServiceDesign
 from app.journey.design_edit import DesignEdit
+from app.journey.llm import BYOK_PROVIDERS, ByokConfig
 from app.journey.modules import ModuleChange
 from app.journey.persistence import open_checkpointer
 from app.journey.service import JourneyError, JourneyService, JourneyView
-from app.journey.services import JourneyDeps, build_deps
+from app.journey.services import JourneyDeps, build_deps, verify_byok_connection, with_byok
 from app.journey.start import StartChange
 from app.journey.state import JourneyAction, ProjectSpec
 from app.owners import MemoryOwners, OwnerStore, PostgresOwners
 from app.registry.loader import Registry, load_registry
+from app.registry.provider_models import default_provider_models
 
 logger = logging.getLogger(__name__)
 
@@ -90,13 +94,103 @@ def _guarded[T](journey_id: UUID | None, run: Callable[[], T]) -> T:
         ) from None
 
 
+BYOK_HEADERS = (
+    "X-LLM-Provider",
+    "X-LLM-Model",
+    "X-LLM-Api-Key",
+    "X-LLM-Design-Model",
+)
+BYOK_LABELS = {
+    "gemini": "Google Gemini",
+    "openai": "OpenAI",
+    "openrouter": "OpenRouter",
+    "exaone": "LG K-EXAONE",
+}
+
+
+class LlmProviderInfo(BaseModel):
+    id: str
+    label: str
+    recommended_models: list[str]
+    note: str = ""
+    source: str | None = None
+    checked_at: str | None = None
+
+
+class LlmProvidersResponse(BaseModel):
+    providers: list[LlmProviderInfo]
+    server_default_configured: bool
+
+
+class LlmTestResponse(BaseModel):
+    ok: bool
+    provider: str
+    model_id: str
+
+
+def _byok_from_request(request: Request, *, required: bool = False) -> ByokConfig | None:
+    provider = request.headers.get("x-llm-provider", "").strip().lower()
+    model = request.headers.get("x-llm-model", "").strip()
+    api_key = request.headers.get("x-llm-api-key", "").strip()
+    design_model = request.headers.get("x-llm-design-model", "").strip() or None
+    if not any((provider, model, api_key, design_model)):
+        if required:
+            raise JourneyError(
+                422, "invalid_llm_config", "제공자, 모델, API 키를 모두 입력해 주세요."
+            )
+        return None
+    if provider not in BYOK_PROVIDERS:
+        raise JourneyError(
+            422,
+            "invalid_llm_config",
+            "지원하지 않는 제공자예요. Gemini, OpenAI, OpenRouter, K-EXAONE 중에서 골라 주세요.",
+        )
+    if not model or not api_key or len(model) > 120 or len(api_key) > 512:
+        raise JourneyError(422, "invalid_llm_config", "모델 ID와 API 키를 올바르게 입력해 주세요.")
+    if design_model is not None and len(design_model) > 120:
+        raise JourneyError(422, "invalid_llm_config", "설계 모델 ID가 너무 길어요.")
+    return ByokConfig(provider=provider, model=model, api_key=api_key, design_model=design_model)
+
+
+def _llm_test_error(exc: Exception) -> JourneyError:
+    status: int | None = None
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+    elif isinstance(exc, genai_errors.APIError):
+        status = exc.code
+    if status in (401, 403):
+        return JourneyError(400, "llm_auth_failed", "API 키가 올바르지 않거나 권한이 없어요.")
+    if status == 404:
+        return JourneyError(
+            400, "llm_model_not_found", "모델 ID를 찾을 수 없어요. 모델 이름을 확인해 주세요."
+        )
+    if status == 429:
+        return JourneyError(
+            429, "llm_rate_limited", "요청 한도를 초과했어요. 잠시 후 다시 시도해 주세요."
+        )
+    if isinstance(exc, httpx.TimeoutException):
+        return JourneyError(504, "llm_timeout", "모델 응답 시간이 초과됐어요. 다시 시도해 주세요.")
+    if isinstance(exc, ValidationError):
+        return JourneyError(
+            502,
+            "llm_invalid_response",
+            "모델이 구조화 응답 형식을 지키지 못했어요. 다른 모델을 선택해 주세요.",
+        )
+    return JourneyError(
+        502, "llm_connection_failed", "모델 연결에 실패했어요. 키와 모델 이름을 확인해 주세요."
+    )
+
+
 def get_journeys(request: Request) -> JourneyService:
     service = request.app.state.journeys
     if service is None:
         raise JourneyError(
             503, "persistence_unavailable", "저장소가 연결되어 있지 않아 여정을 시작할 수 없어요."
         )
-    return service
+    byok = _byok_from_request(request)
+    if byok is None:
+        return service
+    return service.with_deps(with_byok(service._deps, service._registry, byok))
 
 
 Journeys = Annotated[JourneyService, Depends(get_journeys)]
@@ -174,7 +268,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", *BYOK_HEADERS],
     )
 
     @app.exception_handler(RequestValidationError)
@@ -196,6 +290,45 @@ def create_app(
             "model_configured": settings.provider != "mock",
             "journeys_available": getattr(request.app.state, "journeys", None) is not None,
         }
+
+    @app.get("/api/v1/llm/providers", response_model=LlmProvidersResponse)
+    def list_llm_providers():
+        table = default_provider_models()
+        items: list[LlmProviderInfo] = []
+        for provider_id in BYOK_PROVIDERS:
+            entry = table.providers.get(provider_id)
+            models = list(dict.fromkeys(m for m in (entry.chat, entry.light) if m)) if entry else []
+            items.append(
+                LlmProviderInfo(
+                    id=provider_id,
+                    label=BYOK_LABELS[provider_id],
+                    recommended_models=models,
+                    note=(entry.note or "") if entry else "",
+                    source=entry.source if entry else None,
+                    checked_at=entry.checked_at.isoformat() if entry else None,
+                )
+            )
+        return LlmProvidersResponse(
+            providers=items,
+            server_default_configured=settings.provider != "mock",
+        )
+
+    @app.post(
+        "/api/v1/llm/test",
+        response_model=LlmTestResponse,
+        responses={status: {"model": ErrorResponse} for status in (400, 422, 429, 502, 504)},
+    )
+    def verify_llm_connection(request: Request):
+        byok = _byok_from_request(request, required=True)
+        assert byok is not None
+        try:
+            model_id = verify_byok_connection(byok)
+        except Exception as exc:  # noqa: BLE001 - map to safe client error without logging key
+            logger.warning(
+                "BYOK test failed provider=%s type=%s", byok.provider, type(exc).__name__
+            )
+            raise _llm_test_error(exc) from None
+        return LlmTestResponse(ok=True, provider=byok.provider, model_id=model_id)
 
     # Sync routes on purpose: FastAPI runs them in a thread pool and the graph is synchronous.
     @app.post(

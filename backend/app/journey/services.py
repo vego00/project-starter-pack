@@ -13,7 +13,17 @@ from app.journey.deciders.base import Decider
 from app.journey.deciders.jev import JevDecider
 from app.journey.deciders.mock import MockDecider
 from app.journey.design_generator import Designer, LLMDesigner
-from app.journey.llm import EXAONE_MODEL, ExaoneLLM, GeminiLLM, StructuredLLM
+from app.journey.llm import (
+    EXAONE_MAX_TOKENS,
+    EXAONE_MODEL,
+    MAX_OUTPUT_TOKENS,
+    TIMEOUT_MS,
+    ByokConfig,
+    ExaoneLLM,
+    GeminiLLM,
+    StructuredLLM,
+    build_structured_llm,
+)
 from app.journey.modules import ModuleChange, ModulePlan, ModuleTurn
 from app.journey.prompts import (
     ADVISOR_SYSTEM,
@@ -521,3 +531,71 @@ def build_deps(settings: Settings, registry: Registry) -> JourneyDeps:
         start_writer=LLMStartWriter(llm),
         card_selection=settings.card_selection,
     )
+
+
+class _PingOutput(BaseModel):
+    ok: bool
+
+
+def with_byok(base: JourneyDeps, registry: Registry, byok: ByokConfig) -> JourneyDeps:
+    """Builds request-scoped model deps from a user's API key while preserving Jev (ADR-016)."""
+    if byok.provider == "exaone":
+        llm = build_structured_llm(
+            byok.provider,
+            byok.api_key,
+            byok.model,
+            timeout_ms=EXAONE_TIMEOUT_MS,
+            max_output_tokens=EXAONE_MAX_TOKENS,
+        )
+        design_llm = build_structured_llm(
+            byok.provider,
+            byok.api_key,
+            byok.design_model or byok.model,
+            timeout_ms=EXAONE_DESIGN_TIMEOUT_MS,
+            max_output_tokens=EXAONE_DESIGN_MAX_TOKENS,
+            for_design=True,
+        )
+    else:
+        llm = build_structured_llm(
+            byok.provider,
+            byok.api_key,
+            byok.model,
+            timeout_ms=TIMEOUT_MS,
+            max_output_tokens=MAX_OUTPUT_TOKENS,
+        )
+        design_llm = build_structured_llm(
+            byok.provider,
+            byok.api_key,
+            byok.design_model or byok.model,
+            timeout_ms=DESIGN_TIMEOUT_MS,
+            max_output_tokens=DESIGN_MAX_OUTPUT_TOKENS,
+            for_design=True,
+        )
+    return JourneyDeps(
+        decider=base.decider,
+        retriever=base.retriever,
+        drafter=LLMGcbDrafter(llm),
+        advisor=LLMAdvisor(llm, registry),
+        responder=LLMResponder(llm, registry),
+        designer=LLMDesigner(design_llm, registry),
+        module_writer=LLMModuleWriter(llm),
+        start_writer=LLMStartWriter(llm),
+        card_selection=base.card_selection,
+    )
+
+
+def verify_byok_connection(byok: ByokConfig, *, llm: StructuredLLM | None = None) -> str:
+    """Runs one minimal structured call to verify the user's provider, key, and model ID."""
+    client = llm or build_structured_llm(
+        byok.provider,
+        byok.api_key,
+        byok.model,
+        timeout_ms=EXAONE_TIMEOUT_MS if byok.provider == "exaone" else 15_000,
+        max_output_tokens=1024 if byok.provider == "exaone" else 128,
+    )
+    result = client.generate(
+        system='Return JSON matching {"ok": true}.',
+        user="ping",
+        schema=_PingOutput,
+    )
+    return result.model_id

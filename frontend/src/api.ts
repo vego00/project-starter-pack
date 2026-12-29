@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { designSchema } from "./design/types";
 import type { Design } from "./design/types";
+import { getLlmHeaders, llmHeadersFor } from "./llmSettings";
+import type { ByokProvider, LlmSettings } from "./llmSettings";
 
 const optionViewSchema = z.object({
   option: z.object({
@@ -444,7 +446,11 @@ async function request<T>(
   try {
     const response = await fetch(path, {
       ...init,
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...getLlmHeaders(),
+        ...(init?.headers as Record<string, string> | undefined),
+      },
       signal: controller.signal,
     });
     if (response.status === 401) {
@@ -634,3 +640,42 @@ export function sendAction(journey: Journey, action: Action): Promise<Journey> {
     },
   );
 }
+
+const llmProviderInfoSchema = z.object({
+  id: z.enum(["gemini", "openai", "openrouter", "exaone"]),
+  label: z.string(),
+  recommended_models: z.array(z.string()),
+  note: z.string().default(""),
+  source: z.string().nullable().optional(),
+  checked_at: z.string().nullable().optional(),
+});
+
+const llmProvidersResponseSchema = z.object({
+  providers: z.array(llmProviderInfoSchema),
+  server_default_configured: z.boolean(),
+});
+
+const llmTestResponseSchema = z.object({
+  ok: z.boolean(),
+  provider: z.string(),
+  model_id: z.string(),
+});
+
+export type LlmProviderInfo = z.infer<typeof llmProviderInfoSchema>;
+export type LlmProvidersResponse = z.infer<typeof llmProvidersResponseSchema>;
+export type LlmTestResponse = z.infer<typeof llmTestResponseSchema>;
+
+export function getLlmProviders(): Promise<LlmProvidersResponse> {
+  return request("/api/v1/llm/providers", llmProvidersResponseSchema);
+}
+
+export function testLlmConnection(
+  settings: Pick<LlmSettings, "provider" | "model" | "designModel" | "apiKey">,
+): Promise<LlmTestResponse> {
+  return request("/api/v1/llm/test", llmTestResponseSchema, {
+    method: "POST",
+    headers: llmHeadersFor(settings),
+  });
+}
+
+export type { ByokProvider };
